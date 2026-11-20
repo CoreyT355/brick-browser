@@ -92,6 +92,7 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .hoverHighlight()
             ShieldButton(store: store)
         }
     }
@@ -110,6 +111,7 @@ struct SidebarView: View {
                         .shadow(color: .black.opacity(selected ? 0.14 : 0), radius: 3, y: 1)
                 }
                 .buttonStyle(.plain)
+                .hoverHighlight(radius: 10)
                 .help(item.title)
                 .draggable(item.id.uuidString)
                 .contextMenu { ItemMenu(store: store, item: item, onRename: beginRename) }
@@ -162,6 +164,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.secondary)
+        .hoverHighlight()
     }
 
     private var footer: some View {
@@ -179,6 +182,7 @@ struct SidebarView: View {
                         .background(active ? palette.tileFill : .clear, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .hoverHighlight(radius: 12)
                 .help("\(s.name)  ⌃\(i + 1)")
                 .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
@@ -431,6 +435,33 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(disabled ? palette.iconDisabled : palette.icon)
         .disabled(disabled)
+        .hoverHighlight(radius: 6, enabled: !disabled)
+    }
+}
+
+/// Subtle theme-aware fill while the pointer is over a sidebar control. Drawn as
+/// an overlay so it shows on top of controls that already have their own fill.
+struct HoverHighlight: ViewModifier {
+    let radius: CGFloat
+    let enabled: Bool
+    @State private var hovering = false
+    @Environment(\.sidebarPalette) private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(hovering && enabled ? palette.hoverFill : .clear)
+                    .allowsHitTesting(false)
+            )
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+extension View {
+    func hoverHighlight(radius: CGFloat = 8, enabled: Bool = true) -> some View {
+        modifier(HoverHighlight(radius: radius, enabled: enabled))
     }
 }
 

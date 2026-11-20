@@ -35,6 +35,7 @@ struct ShieldButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverHighlight()
         .help("Ad Blocker")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             ShieldPopover(store: store, adblock: adblock, host: host, blocked: blocked)

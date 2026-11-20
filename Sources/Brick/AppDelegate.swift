@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = buildMainMenu()
     }
 
+    private var shortcutMonitor: Any?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
@@ -21,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.window?.makeKeyAndOrderFront(nil)
         main.restoreSelection()
         NSApp.activate(ignoringOtherApps: true)
+        installShortcutMonitor()
 
         store.archiveStaleTabs()
         archiveTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
@@ -85,6 +88,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func togglePin(_ sender: Any?) { store.selectedItemID.map(store.togglePin) }
     @objc func nextTab(_ sender: Any?) { store.selectAdjacentTab(+1) }
     @objc func previousTab(_ sender: Any?) { store.selectAdjacentTab(-1) }
+    /// Chromium's view sees key equivalents before the menu does and can swallow
+    /// chords like ⌘⇧C. Offer ⌘-chords to the main menu first so Brick's own
+    /// shortcuts work while a page has focus. Plain editing chords (⌘C/V/X/A/Z)
+    /// are left to the page and text fields.
+    private func installShortcutMonitor() {
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags.contains(.command),
+                  let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return event }
+            let shift = flags.contains(.shift)
+            let editing: Set<String> = ["c", "v", "x", "a", "z", "y"]
+            if editing.contains(key) && !(shift && key == "c") && !flags.contains(.option) { return event }
+            return NSApp.mainMenu?.performKeyEquivalent(with: event) == true ? nil : event
+        }
+    }
+
     @objc func copyURL(_ sender: Any?) {
         guard let id = store.selectedItemID,
               let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
