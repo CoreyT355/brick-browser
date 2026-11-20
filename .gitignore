@@ -6,9 +6,6 @@ third_party/.download/
 *.xcodeproj
 DerivedData/
 .DS_Store
-third_party/scriptlets/
-Native/brick-adblock/target/
-third_party/.download-scriptlets/
 .claude/settings.local.json
 third_party/ubo/
 third_party/.download-ubo/

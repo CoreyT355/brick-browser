@@ -8,18 +8,14 @@
 //   CEFWrapper   - CEF's libcef_dll_wrapper C++ sources, built straight from the
 //                  binary distribution in third_party/cef (run scripts/fetch-cef.sh)
 //   BrickHelper  - the Chromium sub-process executable (GPU/Renderer/etc.)
-//   brick-adblock (Native/) - Rust static lib over Brave's adblock-rust, built by
-//                  scripts/build-rust.sh and linked into BrickEngine + BrickHelper
+//   brick-ubo (Native/) - header-only wrapper that runs uBlock Origin's filtering
+//                  engines (Resources/Adblock/ubo-engine.js) in JavaScriptCore
 import Foundation
 import PackageDescription
 
-let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let cefInclude = CXXSetting.headerSearchPath("../../third_party/cef")
-let adblockInclude = CXXSetting.headerSearchPath("../../Native/brick-adblock/include")
-let adblockLink: [LinkerSetting] = [
-    .unsafeFlags(["-L\(root)/Native/brick-adblock/target/release"]),
-    .linkedLibrary("brick_adblock"),
-]
+let uboInclude = CXXSetting.headerSearchPath("../../Native/brick-ubo/include")
+let uboLink: [LinkerSetting] = [.linkedFramework("JavaScriptCore")]
 
 let package = Package(
     name: "Brick",
@@ -45,15 +41,15 @@ let package = Package(
             name: "BrickEngine",
             dependencies: ["CEFWrapper"],
             path: "Sources/BrickEngine",
-            cxxSettings: [cefInclude, adblockInclude],
-            linkerSettings: [.linkedLibrary("c++"), .linkedFramework("AppKit")] + adblockLink
+            cxxSettings: [cefInclude, uboInclude],
+            linkerSettings: [.linkedLibrary("c++"), .linkedFramework("AppKit")] + uboLink
         ),
         .executableTarget(
             name: "BrickHelper",
             dependencies: ["CEFWrapper"],
             path: "Sources/BrickHelper",
-            cxxSettings: [cefInclude, adblockInclude],
-            linkerSettings: [.linkedLibrary("c++")] + adblockLink
+            cxxSettings: [cefInclude, uboInclude],
+            linkerSettings: [.linkedLibrary("c++")] + uboLink
         ),
         .executableTarget(
             name: "Brick",

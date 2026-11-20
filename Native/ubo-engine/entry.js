@@ -17,10 +17,11 @@ import publicSuffixList from '../../third_party/ubo/lib/publicsuffixlist/publics
 import punycode from '../../third_party/ubo/lib/punycode.js';
 import µb from './shim/background.js';
 import pageTemplate from './page-script.template.js?text';
+import pslText from '../../third_party/ubo/assets/public_suffix_list.dat?text';
 
 const fctx = new FilteringContext();
 
-function compile(raw, { name = '', trusted = false } = {}) {
+function compile(raw, name = '', trusted = false) {
   const writer = new CompiledListWriter();
   if (name) writer.properties.set('name', name);
   const parser = new sfp.AstFilterParser({
@@ -84,8 +85,9 @@ function page(url, topURL) {
   return { hostname, cosmetic, noGeneric, script: scriptletEngine.getContentScript(url, origin) };
 }
 
+publicSuffixList.parse(pslText, punycode.toASCII);
+
 globalThis.BrickUBO = {
-  initPSL(raw) { publicSuffixList.parse(raw, punycode.toASCII); },
   compile,
 
   // mode: 'all' (browser process) or 'ext' (renderers only need cosmetic + scriptlets).
@@ -140,7 +142,8 @@ globalThis.BrickUBO = {
   },
 
   // Generic class/id rules for newly seen names: returns CSS ('' when none).
-  generic(hostname, classes, ids, exceptions) {
+  generic(hostname, classesJSON, idsJSON, exceptionsJSON) {
+    const classes = JSON.parse(classesJSON), ids = JSON.parse(idsJSON), exceptions = JSON.parse(exceptionsJSON);
     const hashes = [];
     for (const c of classes) hashes.push(hashFromStr(0x2E, c));
     for (const i of ids) hashes.push(hashFromStr(0x23, i));

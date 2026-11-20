@@ -26,23 +26,22 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tab:(BKTab *)tab didBlockRequestToURL:(NSString *)url;
 @end
 
-/// Content blocking (Brave's adblock-rust over uBlock-syntax filter lists).
-/// Network blocking runs in the browser process; cosmetic filtering and
-/// scriptlets run in each renderer, which loads the engine from `directory`.
+/// Content blocking with uBlock Origin's filtering engines (GPLv3), run in
+/// JavaScriptCore. Network blocking runs in the browser process; cosmetic
+/// filtering and scriptlets run in each renderer, which is sent its state over IPC.
 @interface BKAdblock : NSObject
-/// Where engine.dat / resources.json / disabled-hosts.txt live. Set before +[BKEngine start…].
+/// Where compiled.dat lives. Set before +[BKEngine start…].
 @property (class, nonatomic, copy, nullable) NSString *directory;
 @property (class, nonatomic) BOOL enabled;
 /// Sites (top-level hostnames) where blocking is off.
 @property (class, nonatomic, copy) NSSet<NSString *> *disabledHosts;
-/// Loads a previously built engine from `directory`. Fast; call at startup.
+/// Loads previously compiled lists from `directory` (a second or so: call off the main thread).
 + (BOOL)loadSavedEngine;
-/// Compiles filter lists into a new engine, saves it to `directory` and swaps
-/// it in. Slow (hundreds of ms): call off the main thread.
+/// Compiles filter lists into a new engine, saves them to `directory` and swaps
+/// it in. Slow (seconds): call off the main thread.
 /// `trusted`: indexes of lists allowed to use privileged (trusted-*) scriptlets.
 + (BOOL)rebuildWithLists:(NSArray<NSString *> *)lists
-                 trusted:(NSIndexSet *)trusted
-           resourcesJSON:(nullable NSString *)resourcesJSON;
+                 trusted:(NSIndexSet *)trusted;
 @end
 
 @interface BKEngine : NSObject

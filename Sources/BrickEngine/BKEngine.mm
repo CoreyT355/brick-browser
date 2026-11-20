@@ -22,8 +22,8 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_library_loader.h"
 
-#include "brick_adblock.h"
-#include "brick_adblock_site.h"
+#include "brick_site.h"
+#include "brick_ubo.h"
 
 static NSString *BKString(const CefString &s) {
   return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
@@ -63,7 +63,7 @@ static void BKBrowserClosed(int identifier) {
 #pragma mark - Content blocker state (shared with the IO thread)
 
 static std::shared_mutex gAdblockLock;  // guards gAdblock + gDisabledHosts
-static BAEngine *gAdblock = nullptr;
+static brick::ubo::Engine *gAdblock = nullptr;
 static std::set<std::string> gDisabledHosts;
 static std::atomic<bool> gAdblockEnabled{true};
 static NSString *gAdblockDirectory = nil;
@@ -98,11 +98,14 @@ static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
   if (brick::IsWebURL(firstParty) && brick::HostDisabled(gDisabledHosts, brick::SiteHost(firstParty)))
     return false;
   const std::string &source = firstParty.empty() ? url : firstParty;
-  return ba_should_block(gAdblock, url.c_str(), source.c_str(), BKAdblockType(type));
+  bool block = gAdblock->Match(url, source, BKAdblockType(type)) == 1;
+  static const bool debug = getenv("BRICK_ADBLOCK_DEBUG") != nullptr;
+  if (debug && block) fprintf(stderr, "[brick-adblock] blocked %s (%s)\n", url.c_str(), BKAdblockType(type));
+  return block;
 }
 
 // What sandboxed renderers need, kept in memory so it can be pushed over IPC.
-static std::string gEngineBytes, gResourcesJSON;  // guarded by gAdblockLock
+static std::string gBundleSource, gSelfie;  // guarded by gAdblockLock
 static int gEngineGeneration = 0;
 
 /// Snapshot of the blocker state for renderers. `withEngine` is false for toggle-only updates.
@@ -113,10 +116,10 @@ static CefRefPtr<CefDictionaryValue> BKBlockerState(bool withEngine) {
   if (!gAdblockEnabled) hosts += "*\n";
   for (auto &h : gDisabledHosts) hosts += h + "\n";
   d->SetString(brick::kKeyDisabledHosts, hosts);
-  if (withEngine && !gEngineBytes.empty()) {
+  if (withEngine && !gSelfie.empty()) {
     d->SetInt(brick::kKeyGeneration, gEngineGeneration);
-    d->SetBinary(brick::kKeyEngine, CefBinaryValue::Create(gEngineBytes.data(), gEngineBytes.size()));
-    d->SetString(brick::kKeyResources, gResourcesJSON);
+    d->SetString(brick::kKeyBundle, gBundleSource);
+    d->SetString(brick::kKeySelfie, gSelfie);
   }
   return d;
 }
@@ -711,57 +714,99 @@ class BKClient : public BKBaseClient,
   BKBroadcastBlockerState(false);
 }
 
-+ (void)installEngine:(BAEngine *)engine bytesFromFile:(NSString *)path resources:(NSString *)resources {
-  NSData *bytes = [NSData dataWithContentsOfFile:path];
-  BAEngine *old;
+/// ubo-engine.js from the app bundle: uBlock Origin's filtering engines.
+static std::string BKLoadEngineBundle() {
+  NSString *path = [NSBundle.mainBundle pathForResource:@"ubo-engine" ofType:@"js" inDirectory:@"Adblock"];
+  NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+  return data ? std::string((const char *)data.bytes, data.length) : std::string();
+}
+
+/// compiled.dat: each compiled list as a little-endian uint32 length followed by its bytes.
+static NSData *BKPackLists(const std::vector<std::string> &lists) {
+  NSMutableData *out = [NSMutableData data];
+  for (auto &l : lists) {
+    uint32_t n = (uint32_t)l.size();
+    [out appendBytes:&n length:4];
+    [out appendBytes:l.data() length:l.size()];
+  }
+  return out;
+}
+static std::vector<std::string> BKUnpackLists(NSData *data) {
+  std::vector<std::string> lists;
+  const char *p = (const char *)data.bytes, *end = p + data.length;
+  while (end - p >= 4) {
+    uint32_t n;
+    memcpy(&n, p, 4);
+    p += 4;
+    if ((size_t)(end - p) < n) return {};
+    lists.emplace_back(p, n);
+    p += n;
+  }
+  return lists;
+}
+
+/// Takes ownership of `engine` and makes it current; renderers get the new state.
+static void BKInstallEngine(brick::ubo::Engine *engine, const std::string &bundle) {
+  std::string selfie;
+  if (!engine->ExtSelfie(&selfie)) {
+    delete engine;
+    return;
+  }
+  brick::ubo::Engine *old;
   {
     std::unique_lock lock(gAdblockLock);
     old = gAdblock;
     gAdblock = engine;
-    gEngineBytes.assign((const char *)bytes.bytes, bytes.length);
-    gResourcesJSON = resources ? resources.UTF8String : "";
+    gBundleSource = bundle;
+    gSelfie = std::move(selfie);
     gEngineGeneration++;
   }
-  if (old) ba_engine_free(old);
+  delete old;
   BKBroadcastBlockerState(true);
 }
 
 + (BOOL)loadSavedEngine {
   if (!gAdblockDirectory) return NO;
-  NSString *path = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kEngineFile)];
-  BAEngine *engine = ba_engine_load(path.UTF8String);
+  NSData *data = [NSData dataWithContentsOfFile:[gAdblockDirectory stringByAppendingPathComponent:@(brick::kCompiledFile)]];
+  if (!data) return NO;
+  std::vector<std::string> lists = BKUnpackLists(data);
+  std::string bundle = BKLoadEngineBundle();
+  if (lists.empty() || bundle.empty()) return NO;
+  brick::ubo::Engine *engine = brick::ubo::Engine::Create(bundle);
   if (!engine) return NO;
-  NSString *resources = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kResourcesFile)];
-  NSString *json = [NSString stringWithContentsOfFile:resources encoding:NSUTF8StringEncoding error:nil];
-  if (json) ba_engine_use_resources_json(engine, json.UTF8String);
-  [self installEngine:engine bytesFromFile:path resources:json];
+  if (!engine->Load(lists, true)) {
+    delete engine;
+    return NO;
+  }
+  BKInstallEngine(engine, bundle);
   return YES;
 }
 
 + (BOOL)rebuildWithLists:(NSArray<NSString *> *)lists
-                 trusted:(NSIndexSet *)trusted
-           resourcesJSON:(NSString *)resourcesJSON {
+                 trusted:(NSIndexSet *)trusted {
   if (!gAdblockDirectory || lists.count == 0) return NO;
-  std::vector<const char *> texts;
-  std::unique_ptr<bool[]> flags(new bool[lists.count]);
-  for (NSUInteger i = 0; i < lists.count; i++) {
-    texts.push_back(lists[i].UTF8String);
-    flags[i] = [trusted containsIndex:i];
-  }
-  BAEngine *engine = ba_engine_from_lists(texts.data(), flags.get(), texts.size());
+  std::string bundle = BKLoadEngineBundle();
+  brick::ubo::Engine *engine = bundle.empty() ? nullptr : brick::ubo::Engine::Create(bundle);
   if (!engine) return NO;
-
-  NSString *path = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kEngineFile)];
-  if (!ba_engine_save(engine, path.UTF8String)) {
-    ba_engine_free(engine);
+  std::vector<std::string> compiled;
+  for (NSUInteger i = 0; i < lists.count; i++) {
+    std::string out;
+    if (!engine->Compile(lists[i].UTF8String, "list" + std::to_string(i), [trusted containsIndex:i], &out)) {
+      delete engine;
+      return NO;
+    }
+    compiled.push_back(std::move(out));
+  }
+  if (!engine->Load(compiled, true)) {
+    delete engine;
     return NO;
   }
-  if (resourcesJSON) {
-    NSString *resources = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kResourcesFile)];
-    [resourcesJSON writeToFile:resources atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    ba_engine_use_resources_json(engine, resourcesJSON.UTF8String);
+  NSString *path = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kCompiledFile)];
+  if (![BKPackLists(compiled) writeToFile:path atomically:YES]) {
+    delete engine;
+    return NO;
   }
-  [self installEngine:engine bytesFromFile:path resources:resourcesJSON];
+  BKInstallEngine(engine, bundle);
   return YES;
 }
 

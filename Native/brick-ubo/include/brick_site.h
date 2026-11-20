@@ -7,16 +7,16 @@
 
 namespace brick {
 
-constexpr const char *kEngineFile = "engine.dat";
-constexpr const char *kResourcesFile = "resources.json";
+/// The compiled filter lists, saved by the browser process (length-prefixed blobs).
+constexpr const char *kCompiledFile = "compiled.dat";
 
 // Sandboxed renderers can't read files, so the browser process pushes the blocker state to them:
 // in CefBrowserHost::CreateBrowser's extra_info, and afterwards as this process message
 // (argument 0 is a dictionary with the same keys).
 constexpr const char *kAdblockMessage = "brick-adblock-state";
 constexpr const char *kKeyGeneration = "gen";        // int; bumped whenever the engine changes
-constexpr const char *kKeyEngine = "engine";         // binary; ba_engine_save output
-constexpr const char *kKeyResources = "resources";   // string; scriptlet resources JSON
+constexpr const char *kKeyBundle = "bundle";         // string; ubo-engine.js (renderers can't read the app bundle)
+constexpr const char *kKeySelfie = "selfie";         // string; cosmetic + scriptlet state (BrickUBO.extSelfie)
 /// One hostname per line. A line containing just "*" means blocking is off everywhere.
 constexpr const char *kKeyDisabledHosts = "disabled";
 

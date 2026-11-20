@@ -30,13 +30,10 @@ final class AdblockService: ObservableObject {
         FilterList(name: "uAssets unbreak", file: "uassets-unbreak.txt",
                    url: URL(string: "https://ublockorigin.github.io/uAssets/filters/unbreak.txt")!),
     ]
-    /// Scriptlet + redirect resources in adblock-rust's JSON format.
-    static let resourcesURL = URL(string: "https://raw.githubusercontent.com/brave/adblock-resources/master/dist/resources.json")!
-
     static let credits = """
-    Blocking engine: adblock-rust by Brave (MPL-2.0). Filter lists are downloaded from their \
-    publishers: EasyList and EasyPrivacy (easylist.to, GPLv3 / CC BY-SA 3.0) and the uAssets \
-    community lists (GPLv3). Scriptlets © Raymond Hill and contributors (GPLv3). \
+    Blocking engine and scriptlets: uBlock Origin © Raymond Hill and contributors (GPLv3). \
+    Filter lists are downloaded from their publishers: EasyList and EasyPrivacy (easylist.to, \
+    GPLv3 / CC BY-SA 3.0) and the uAssets community lists (GPLv3). \
     Full notices: Brick.app/Contents/Resources/Licenses.
     """
 
@@ -66,10 +63,15 @@ final class AdblockService: ObservableObject {
     }
 
     func start() {
+        // Files from earlier versions that used a different engine.
+        for legacy in ["engine.dat", "resources.json", "brave-resources.json"] {
+            try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(legacy))
+        }
         BKAdblock.enabled = enabled
         BKAdblock.disabledHosts = disabledHosts
-        // Re-merge so an app update's bundled scriptlets apply without a list refresh.
-        Self.writeMergedResources(extras: try? String(contentsOf: Self.extrasURL, encoding: .utf8))
+        // About half a second. It must finish before the first tab exists: a page created
+        // earlier would never get cosmetic rules or scriptlets (renderers only learn the
+        // engine when it arrives), so the first page after launch would be unblocked.
         let loaded = BKAdblock.loadSavedEngine()
         let stale = lastUpdated.map { Date().timeIntervalSince($0) > Self.refreshInterval } ?? true
         if !loaded || stale { update() }
@@ -119,11 +121,7 @@ final class AdblockService: ObservableObject {
                     failures.append(list.name)
                 }
             }
-            var extras = await Self.download(Self.resourcesURL)
-            if extras != nil { try? extras!.write(to: Self.extrasURL, atomically: true, encoding: .utf8) }
-            else { extras = try? String(contentsOf: Self.extrasURL, encoding: .utf8) }
-            let resources = Self.writeMergedResources(extras: extras)
-            let ok = !texts.isEmpty && BKAdblock.rebuild(withLists: texts, trusted: trusted as IndexSet, resourcesJSON: resources)
+            let ok = !texts.isEmpty && BKAdblock.rebuild(withLists: texts, trusted: trusted as IndexSet)
             let failed = failures
             await MainActor.run {
                 self.isUpdating = false
@@ -135,32 +133,6 @@ final class AdblockService: ObservableObject {
                 else if !failed.isEmpty { self.lastError = "Couldn't download: \(failed.joined(separator: ", "))" }
             }
         }
-    }
-
-    // MARK: Scriptlet resources
-
-    /// Brave's extra resources, cached as downloaded.
-    private static var extrasURL: URL { directory.appendingPathComponent("brave-resources.json") }
-
-    /// Bundled scriptlet library (Contents/Resources/Adblock/scriptlets.json).
-    private static var bundledScriptletsURL: URL? {
-        Bundle.main.url(forResource: "scriptlets", withExtension: "json", subdirectory: "Adblock")
-    }
-
-    /// Bundled scriptlets + downloaded extras (bundled wins on name clashes),
-    /// written to resources.json, which renderers also read.
-    @discardableResult
-    static func writeMergedResources(extras: String?) -> String? {
-        func array(_ data: Data?) -> [[String: Any]] {
-            (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
-        }
-        var merged = array(bundledScriptletsURL.flatMap { try? Data(contentsOf: $0) })
-        let names = Set(merged.compactMap { $0["name"] as? String })
-        merged += array(extras?.data(using: .utf8)).filter { !names.contains($0["name"] as? String ?? "") }
-        guard !merged.isEmpty, let data = try? JSONSerialization.data(withJSONObject: merged),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        try? json.write(to: directory.appendingPathComponent("resources.json"), atomically: true, encoding: .utf8)
-        return json
     }
 
     private static func download(_ url: URL) async -> String? {
