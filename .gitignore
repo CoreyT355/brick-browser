@@ -1,0 +1,12 @@
+.build/
+build/
+third_party/cef/
+third_party/.download/
+.swiftpm/
+*.xcodeproj
+DerivedData/
+.DS_Store
+third_party/scriptlets/
+Native/brick-adblock/target/
+third_party/.download-scriptlets/
+.claude/settings.local.json

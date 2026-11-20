@@ -1,0 +1,187 @@
+import Foundation
+import SwiftUI
+
+// Persisted model. Like Arc's StorableSidebar, the sidebar is a tree of typed
+// items; a Space is a theme plus two containers (pinned tree, flat "today").
+
+struct RGB: Codable, Hashable {
+    var r: Double, g: Double, b: Double
+    var color: Color { Color(red: r, green: g, blue: b) }
+}
+
+struct SpaceTheme: Codable, Hashable {
+    var top: RGB
+    var bottom: RGB
+
+    static let presets: [SpaceTheme] = [
+        SpaceTheme(top: RGB(r: 0.55, g: 0.62, b: 0.98), bottom: RGB(r: 0.78, g: 0.58, b: 0.95)),
+        SpaceTheme(top: RGB(r: 0.98, g: 0.70, b: 0.52), bottom: RGB(r: 0.96, g: 0.50, b: 0.60)),
+        SpaceTheme(top: RGB(r: 0.45, g: 0.85, b: 0.72), bottom: RGB(r: 0.35, g: 0.62, b: 0.88)),
+        SpaceTheme(top: RGB(r: 0.92, g: 0.88, b: 0.55), bottom: RGB(r: 0.62, g: 0.85, b: 0.55)),
+        SpaceTheme(top: RGB(r: 0.40, g: 0.42, b: 0.50), bottom: RGB(r: 0.22, g: 0.23, b: 0.30)),
+    ]
+}
+
+struct TabData: Codable, Hashable {
+    /// Where a pinned/favorite tab "lives"; closing it resets to here.
+    var savedURL: String
+    /// Last URL the page was actually on.
+    var currentURL: String?
+    var faviconURL: String?
+
+    var url: String { currentURL ?? savedURL }
+}
+
+struct FolderData: Codable, Hashable {
+    var children: [SidebarItem] = []
+    var isExpanded: Bool = true
+}
+
+struct SidebarItem: Codable, Identifiable, Hashable {
+    enum Kind: Codable, Hashable {
+        case tab(TabData)
+        case folder(FolderData)
+    }
+
+    var id = UUID()
+    var title: String
+    var kind: Kind
+    var createdAt = Date()
+    var lastActiveAt = Date()
+
+    static func tab(_ url: String, title: String? = nil) -> SidebarItem {
+        SidebarItem(title: title ?? url.displayHost, kind: .tab(TabData(savedURL: url)))
+    }
+    static func folder(_ title: String, children: [SidebarItem] = []) -> SidebarItem {
+        SidebarItem(title: title, kind: .folder(FolderData(children: children)))
+    }
+
+    var tabData: TabData? {
+        if case .tab(let data) = kind { return data }
+        return nil
+    }
+    var isFolder: Bool { if case .folder = kind { return true }; return false }
+}
+
+struct Space: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var icon: String
+    var theme: SpaceTheme
+    var pinned: [SidebarItem] = []
+    var today: [SidebarItem] = []
+    var selectedItemID: UUID?
+}
+
+struct ArchivedTab: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: String
+    var archivedAt = Date()
+    var spaceID: UUID
+}
+
+struct BrickState: Codable {
+    var version = 1
+    var favorites: [SidebarItem] = []
+    var spaces: [Space]
+    var selectedSpaceID: UUID
+    var archive: [ArchivedTab] = []
+    var sidebarVisible = true
+
+    static func initial() -> BrickState {
+        let welcome = SidebarItem.tab("https://www.google.com", title: "Google")
+        let personal = Space(
+            name: "Personal", icon: "🏠", theme: SpaceTheme.presets[0],
+            pinned: [.tab("https://github.com", title: "GitHub")],
+            today: [welcome],
+            selectedItemID: welcome.id
+        )
+        let work = Space(name: "Work", icon: "💼", theme: SpaceTheme.presets[2])
+        return BrickState(
+            favorites: [.tab("https://mail.google.com", title: "Mail"),
+                        .tab("https://calendar.google.com", title: "Calendar")],
+            spaces: [personal, work],
+            selectedSpaceID: personal.id
+        )
+    }
+}
+
+// MARK: - Tree helpers
+
+extension Array where Element == SidebarItem {
+    func find(_ id: UUID) -> SidebarItem? {
+        for item in self {
+            if item.id == id { return item }
+            if case .folder(let f) = item.kind, let hit = f.children.find(id) { return hit }
+        }
+        return nil
+    }
+
+    /// Mutates the item with `id` anywhere in the tree. Returns true if found.
+    @discardableResult
+    mutating func mutate(_ id: UUID, _ body: (inout SidebarItem) -> Void) -> Bool {
+        for i in indices {
+            if self[i].id == id { body(&self[i]); return true }
+            if case .folder(var f) = self[i].kind, f.children.mutate(id, body) {
+                self[i].kind = .folder(f)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Removes and returns the item with `id` anywhere in the tree.
+    mutating func remove(_ id: UUID) -> SidebarItem? {
+        if let i = firstIndex(where: { $0.id == id }) { return remove(at: i) }
+        for i in indices {
+            if case .folder(var f) = self[i].kind, let hit = f.children.remove(id) {
+                self[i].kind = .folder(f)
+                return hit
+            }
+        }
+        return nil
+    }
+
+    /// Every tab in display order, flattening folders.
+    var allTabs: [SidebarItem] {
+        flatMap { item -> [SidebarItem] in
+            switch item.kind {
+            case .tab: return [item]
+            case .folder(let f): return f.children.allTabs
+            }
+        }
+    }
+}
+
+// MARK: - URL helpers
+
+extension String {
+    var displayHost: String {
+        guard let host = URL(string: self)?.host else { return self }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// Turns command-bar input into a URL: explicit URLs, bare domains, or a search.
+    var resolvedURL: String {
+        let text = trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.contains("://") || text.hasPrefix("about:") { return text }
+        let looksLikeHost = !text.contains(" ") && (text.contains(".") || text.hasPrefix("localhost"))
+        if looksLikeHost { return "https://" + text }
+        var c = URLComponents(string: BrickConfig.searchURL)!
+        c.queryItems = [URLQueryItem(name: "q", value: text)]
+        return c.string!
+    }
+}
+
+enum BrickConfig {
+    static let searchURL = "https://www.google.com/search"
+    static let archiveAfter: TimeInterval = 12 * 60 * 60
+
+    static var supportDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Brick", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+}

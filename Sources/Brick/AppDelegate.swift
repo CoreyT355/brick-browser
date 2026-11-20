@@ -1,0 +1,174 @@
+import AppKit
+import BrickEngine
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let store = BrowserStore()
+    private var main: MainWindowController!
+    private var littleWindows: [LittleWindowController] = []
+    private var archiveTimer: Timer?
+    private var terminating = false
+    private var pendingURLs: [URL] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = buildMainMenu()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        main = MainWindowController(store: store)
+        main.showWindow(nil)
+        main.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        store.adblock.start()
+        store.archiveStaleTabs()
+        archiveTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            self?.store.archiveStaleTabs()
+        }
+        pendingURLs.forEach(openExternal)
+        pendingURLs = []
+    }
+
+    // Links clicked in other apps (once Brick is the default browser).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard main != nil else { pendingURLs += urls; return }
+        urls.forEach(openExternal)
+    }
+
+    private func openExternal(_ url: URL) {
+        let little = LittleWindowController(url: url.absoluteString, store: store)
+        little.onClose = { [weak self] lw in self?.littleWindows.removeAll { $0 === lw } }
+        littleWindows.append(little)
+        little.present()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { main.window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// CEF must close every browser before the message loop exits; main.swift
+    /// then calls CefShutdown and exits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !terminating {
+            terminating = true
+            archiveTimer?.invalidate()
+            littleWindows.forEach { $0.window?.close() }
+            store.closeAll { BKEngine.quitMessageLoop() }
+        }
+        return .terminateCancel
+    }
+
+    // MARK: Menu actions
+
+    @objc func newTab(_ sender: Any?) { main.openCommandBar(editingCurrentURL: false) }
+    @objc func openLocation(_ sender: Any?) { main.openCommandBar(editingCurrentURL: true) }
+    @objc func closeTab(_ sender: Any?) {
+        if let key = NSApp.keyWindow, key !== main.window, !(key is CommandPanel) { key.performClose(nil); return }
+        store.closeSelected()
+    }
+    @objc func newSpace(_ sender: Any?) { store.newSpace() }
+    @objc func toggleSidebar(_ sender: Any?) { main.toggleSidebar() }
+    @objc func reloadPage(_ sender: Any?) { store.selectedTab?.reload() }
+    @objc func goBack(_ sender: Any?) { store.selectedTab?.goBack() }
+    @objc func goForward(_ sender: Any?) { store.selectedTab?.goForward() }
+    @objc func zoomIn(_ sender: Any?) { adjustZoom(+0.5) }
+    @objc func zoomOut(_ sender: Any?) { adjustZoom(-0.5) }
+    @objc func actualSize(_ sender: Any?) { store.selectedTab?.setZoomLevel(0) }
+    @objc func devTools(_ sender: Any?) { store.selectedTab?.showDevTools() }
+    @objc func togglePin(_ sender: Any?) { store.selectedItemID.map(store.togglePin) }
+    @objc func nextTab(_ sender: Any?) { store.selectAdjacentTab(+1) }
+    @objc func previousTab(_ sender: Any?) { store.selectAdjacentTab(-1) }
+    @objc func copyURL(_ sender: Any?) {
+        guard let id = store.selectedItemID,
+              let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
+    }
+    @objc func selectSpace(_ sender: NSMenuItem) { store.selectSpace(at: sender.tag) }
+
+    private func adjustZoom(_ delta: Double) {
+        guard let tab = store.selectedTab else { return }
+        tab.setZoomLevel(tab.zoomLevel() + delta)
+    }
+
+    // MARK: Menu
+
+    private func buildMainMenu() -> NSMenu {
+        let menu = NSMenu()
+
+        func submenu(_ title: String, _ items: [NSMenuItem]) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            items.forEach(sub.addItem)
+            item.submenu = sub
+            menu.addItem(item)
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String = "",
+                  _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = target
+            return i
+        }
+
+        submenu("Brick", [
+            item("About Brick", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Hide Brick", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            .separator(),
+            item("Quit Brick", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        submenu("File", [
+            item("New Tab", #selector(newTab), "t", target: self),
+            item("Open Location…", #selector(openLocation), "l", target: self),
+            item("New Space", #selector(newSpace), "n", [.command, .shift], target: self),
+            .separator(),
+            item("Close Tab", #selector(closeTab), "w", target: self),
+        ])
+        submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Copy URL", #selector(copyURL), "c", [.command, .shift], target: self),
+        ])
+        submenu("View", [
+            item("Toggle Sidebar", #selector(toggleSidebar), "s", target: self),
+            .separator(),
+            item("Reload Page", #selector(reloadPage), "r", target: self),
+            item("Zoom In", #selector(zoomIn), "=", target: self),
+            item("Zoom Out", #selector(zoomOut), "-", target: self),
+            item("Actual Size", #selector(actualSize), "0", target: self),
+            .separator(),
+            item("Developer Tools", #selector(devTools), "i", [.command, .option], target: self),
+        ])
+        submenu("History", [
+            item("Back", #selector(goBack), "[", target: self),
+            item("Forward", #selector(goForward), "]", target: self),
+        ])
+        submenu("Tabs", [
+            item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),
+            item("Next Tab", #selector(nextTab), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option], target: self),
+            item("Previous Tab", #selector(previousTab), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option], target: self),
+        ])
+        submenu("Spaces", (0..<9).map { i in
+            let mi = item("Space \(i + 1)", #selector(selectSpace(_:)), "\(i + 1)", .control, target: self)
+            mi.tag = i
+            return mi
+        })
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        let windowItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        menu.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+        return menu
+    }
+}

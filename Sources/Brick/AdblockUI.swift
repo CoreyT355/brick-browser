@@ -1,0 +1,106 @@
+import SwiftUI
+
+/// Shield next to the URL pill: blocked count for the current page + popover.
+struct ShieldButton: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var adblock: AdblockService
+    @State private var open = false
+
+    init(store: BrowserStore) {
+        self.store = store
+        self.adblock = store.adblock
+    }
+
+    private var host: String? {
+        store.selectedItemID
+            .flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
+            .map(\.displayHost)
+    }
+    private var blocked: Int { store.selectedItemID.flatMap { store.live[$0]?.blocked } ?? 0 }
+    private var active: Bool { host.map(adblock.isEnabled(for:)) ?? adblock.enabled }
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: active ? "shield.lefthalf.filled" : "shield.slash")
+                if active && blocked > 0 {
+                    Text(blocked < 1000 ? "\(blocked)" : "999+")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                }
+            }
+            .padding(.horizontal, 7).frame(height: 30)
+            .background(.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Ad Blocker")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ShieldPopover(store: store, adblock: adblock, host: host, blocked: blocked)
+        }
+    }
+}
+
+struct ShieldPopover: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var adblock: AdblockService
+    let host: String?
+    let blocked: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "shield.lefthalf.filled")
+                Text("Ad Blocker").font(.headline)
+                Spacer()
+                Text("\(blocked) blocked on this page").font(.caption).foregroundStyle(.secondary)
+            }
+
+            if let host {
+                Toggle(isOn: Binding(
+                    get: { adblock.isEnabled(for: host) },
+                    set: { on in
+                        adblock.setEnabled(on, for: host)
+                        store.selectedTab?.reload()
+                    })
+                ) {
+                    Text("Block ads on \(host)")
+                }
+                .disabled(!adblock.enabled)
+            }
+
+            Toggle("Block ads everywhere", isOn: Binding(
+                get: { adblock.enabled },
+                set: { on in
+                    adblock.setEnabled(on)
+                    store.selectedTab?.reload()
+                }))
+
+            Divider()
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Filter lists").font(.subheadline)
+                    Group {
+                        if adblock.isUpdating { Text("Updating…") }
+                        else if let date = adblock.lastUpdated {
+                            Text("Updated \(date.formatted(.relative(presentation: .named)))")
+                        } else { Text("Not downloaded yet") }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    if let error = adblock.lastError {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Spacer()
+                if adblock.isUpdating { ProgressView().controlSize(.small) }
+                Button("Update Now") { adblock.update() }.disabled(adblock.isUpdating)
+            }
+
+            Text(AdblockService.credits)
+                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+}

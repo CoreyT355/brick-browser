@@ -1,0 +1,405 @@
+import AppKit
+import BrickEngine
+import Combine
+
+/// Runtime state for one tab that isn't persisted.
+struct LiveTabState: Equatable {
+    var title: String?
+    var url: String?
+    var isLoading = false
+    var canGoBack = false
+    var canGoForward = false
+    var blocked = 0
+}
+
+enum ItemLocation: Equatable {
+    case favorites
+    case pinned(UUID)
+    case today(UUID)
+}
+
+/// Owns the persisted sidebar state and the live CEF tabs behind it.
+/// Everything here runs on the main thread (CEF's UI thread on macOS).
+final class BrowserStore: NSObject, ObservableObject {
+    @Published var state: BrickState { didSet { scheduleSave() } }
+    @Published private(set) var live: [UUID: LiveTabState] = [:]
+    let adblock = AdblockService()
+
+    /// Called whenever the tab that should be on screen changes.
+    var onShowTab: ((BKTab?) -> Void)?
+
+    private var tabs: [UUID: BKTab] = [:]
+    private var idsByTab: [ObjectIdentifier: UUID] = [:]
+    private var saveWork: DispatchWorkItem?
+    private let stateURL = BrickConfig.supportDirectory.appendingPathComponent("State.json")
+
+    override init() {
+        if let data = try? Data(contentsOf: stateURL),
+           let decoded = try? JSONDecoder().decode(BrickState.self, from: data),
+           !decoded.spaces.isEmpty {
+            state = decoded
+        } else {
+            state = .initial()
+        }
+        super.init()
+    }
+
+    // MARK: Persistence
+
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    func saveNow() {
+        saveWork?.cancel()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: stateURL, options: .atomic)
+    }
+
+    // MARK: Lookup
+
+    var spaceIndex: Int {
+        state.spaces.firstIndex { $0.id == state.selectedSpaceID } ?? 0
+    }
+    var currentSpace: Space { state.spaces[spaceIndex] }
+    var selectedItemID: UUID? { currentSpace.selectedItemID }
+    var selectedTab: BKTab? { selectedItemID.flatMap { tabs[$0] } }
+
+    func item(_ id: UUID) -> SidebarItem? {
+        if let hit = state.favorites.find(id) { return hit }
+        for space in state.spaces {
+            if let hit = space.pinned.find(id) ?? space.today.find(id) { return hit }
+        }
+        return nil
+    }
+
+    func location(of id: UUID) -> ItemLocation? {
+        if state.favorites.find(id) != nil { return .favorites }
+        for space in state.spaces {
+            if space.pinned.find(id) != nil { return .pinned(space.id) }
+            if space.today.find(id) != nil { return .today(space.id) }
+        }
+        return nil
+    }
+
+    func isLoaded(_ id: UUID) -> Bool { tabs[id]?.isLoaded ?? false }
+
+    /// Mutates an item wherever it lives.
+    private func mutateItem(_ id: UUID, _ body: (inout SidebarItem) -> Void) {
+        if state.favorites.mutate(id, body) { return }
+        for i in state.spaces.indices {
+            if state.spaces[i].pinned.mutate(id, body) { return }
+            if state.spaces[i].today.mutate(id, body) { return }
+        }
+    }
+
+    private func removeItem(_ id: UUID) -> SidebarItem? {
+        if let hit = state.favorites.remove(id) { return hit }
+        for i in state.spaces.indices {
+            if let hit = state.spaces[i].pinned.remove(id) ?? state.spaces[i].today.remove(id) { return hit }
+        }
+        return nil
+    }
+
+    // MARK: Selection
+
+    func select(_ id: UUID?) {
+        state.spaces[spaceIndex].selectedItemID = id
+        if let id { mutateItem(id) { $0.lastActiveAt = Date() } }
+        onShowTab?(id.flatMap(tabFor))
+    }
+
+    func selectSpace(at index: Int) {
+        guard state.spaces.indices.contains(index) else { return }
+        state.selectedSpaceID = state.spaces[index].id
+        onShowTab?(selectedItemID.flatMap(tabFor))
+    }
+
+    func selectAdjacentTab(_ delta: Int) {
+        let order = (state.favorites + currentSpace.pinned.allTabs + currentSpace.today).map(\.id)
+        guard !order.isEmpty else { return }
+        let current = selectedItemID.flatMap { order.firstIndex(of: $0) } ?? 0
+        select(order[(current + delta + order.count) % order.count])
+    }
+
+    /// The CEF tab backing an item, created on demand (browser itself is lazy).
+    private func tabFor(_ id: UUID) -> BKTab? {
+        if let tab = tabs[id] { return tab }
+        guard let data = item(id)?.tabData else { return nil }
+        let tab = BKTab(url: data.url, delegate: self)
+        tabs[id] = tab
+        idsByTab[ObjectIdentifier(tab)] = id
+        return tab
+    }
+
+    // MARK: Commands
+
+    func openTab(_ input: String, foreground: Bool = true, in spaceID: UUID? = nil) {
+        let url = input.resolvedURL
+        let item = SidebarItem.tab(url)
+        let index = spaceID.flatMap { id in state.spaces.firstIndex { $0.id == id } } ?? spaceIndex
+        state.spaces[index].today.insert(item, at: 0)
+        if foreground && index == spaceIndex { select(item.id) }
+    }
+
+    func navigateSelected(to input: String) {
+        guard let id = selectedItemID else { return openTab(input) }
+        let url = input.resolvedURL
+        if let tab = tabFor(id) { tab.loadURL(url) }
+        mutateItem(id) { item in
+            if case .tab(var data) = item.kind { data.currentURL = url; item.kind = .tab(data) }
+        }
+    }
+
+    /// ⌘W. Today tabs are archived; pinned/favorites are unloaded and reset.
+    func closeSelected() {
+        guard let id = selectedItemID else { return }
+        close(id)
+    }
+
+    func close(_ id: UUID) {
+        guard let loc = location(of: id) else { return }
+        let neighbor = neighborForClose(of: id)
+        unload(id)
+        switch loc {
+        case .today(let spaceID):
+            if let removed = removeItem(id), let data = removed.tabData {
+                state.archive.insert(ArchivedTab(title: removed.title, url: data.url, spaceID: spaceID), at: 0)
+                state.archive = Array(state.archive.prefix(500))
+            }
+        case .favorites, .pinned:
+            mutateItem(id) { item in
+                if case .tab(var data) = item.kind { data.currentURL = nil; item.kind = .tab(data) }
+            }
+        }
+        if selectedItemID == id { select(neighbor) }
+    }
+
+    private func neighborForClose(of id: UUID) -> UUID? {
+        let today = currentSpace.today.map(\.id)
+        if let i = today.firstIndex(of: id) {
+            if i + 1 < today.count { return today[i + 1] }
+            if i > 0 { return today[i - 1] }
+        }
+        return nil
+    }
+
+    func unload(_ id: UUID) {
+        guard let tab = tabs.removeValue(forKey: id) else { return }
+        idsByTab[ObjectIdentifier(tab)] = nil
+        live[id] = nil
+        tab.close()
+    }
+
+    /// ⌘D. Moves a tab between Today and Pinned in its space.
+    func togglePin(_ id: UUID) {
+        guard let loc = location(of: id), let si = state.spaces.firstIndex(where: {
+            if case .pinned(let s) = loc { return $0.id == s }
+            if case .today(let s) = loc { return $0.id == s }
+            return false
+        }) else { return }
+        guard var moved = removeItem(id) else { return }
+        if case .today = loc {
+            if case .tab(var data) = moved.kind {
+                data.savedURL = data.url
+                data.currentURL = nil
+                moved.kind = .tab(data)
+            }
+            state.spaces[si].pinned.append(moved)
+        } else {
+            state.spaces[si].today.insert(moved, at: 0)
+        }
+    }
+
+    func addToFavorites(_ id: UUID) {
+        guard location(of: id) != .favorites, var moved = removeItem(id) else { return }
+        if case .tab(var data) = moved.kind { data.savedURL = data.url; moved.kind = .tab(data) }
+        state.favorites.append(moved)
+    }
+
+    func newFolder() {
+        state.spaces[spaceIndex].pinned.append(.folder("New Folder"))
+    }
+
+    func toggleFolder(_ id: UUID) {
+        mutateItem(id) { item in
+            if case .folder(var f) = item.kind { f.isExpanded.toggle(); item.kind = .folder(f) }
+        }
+    }
+
+    func rename(_ id: UUID, to title: String) {
+        mutateItem(id) { $0.title = title }
+    }
+
+    /// Drag-and-drop: move an item into a container (optionally into a folder).
+    func move(_ id: UUID, to destination: ItemLocation, folder: UUID? = nil, index: Int? = nil) {
+        guard id != folder, let moved = removeItem(id) else { return }
+        func insert(into list: inout [SidebarItem]) {
+            if let folder {
+                list.mutate(folder) { f in
+                    if case .folder(var data) = f.kind {
+                        data.children.insert(moved, at: min(index ?? data.children.count, data.children.count))
+                        f.kind = .folder(data)
+                    }
+                }
+            } else {
+                list.insert(moved, at: min(index ?? list.count, list.count))
+            }
+        }
+        switch destination {
+        case .favorites: insert(into: &state.favorites)
+        case .pinned(let s):
+            if let i = state.spaces.firstIndex(where: { $0.id == s }) { insert(into: &state.spaces[i].pinned) }
+        case .today(let s):
+            if let i = state.spaces.firstIndex(where: { $0.id == s }) { insert(into: &state.spaces[i].today) }
+        }
+    }
+
+    func newSpace() {
+        let theme = SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
+        let icons = ["✨", "🎨", "📚", "🧪", "🎧", "🌱"]
+        let space = Space(name: "Space \(state.spaces.count + 1)", icon: icons[state.spaces.count % icons.count], theme: theme)
+        state.spaces.append(space)
+        selectSpace(at: state.spaces.count - 1)
+    }
+
+    func deleteSpace(_ id: UUID) {
+        guard state.spaces.count > 1, let i = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        let space = state.spaces[i]
+        for tab in space.pinned.allTabs + space.today { unload(tab.id) }
+        state.spaces.remove(at: i)
+        if state.selectedSpaceID == id { selectSpace(at: max(0, i - 1)) }
+    }
+
+    func updateSpace(_ id: UUID, _ body: (inout Space) -> Void) {
+        guard let i = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        body(&state.spaces[i])
+    }
+
+    func clearToday() {
+        for tab in currentSpace.today where tab.id != selectedItemID { close(tab.id) }
+    }
+
+    func restore(_ archived: ArchivedTab) {
+        state.archive.removeAll { $0.id == archived.id }
+        openTab(archived.url, in: archived.spaceID)
+    }
+
+    /// Arc-style auto-archive: Today tabs untouched for `BrickConfig.archiveAfter`.
+    func archiveStaleTabs() {
+        let cutoff = Date().addingTimeInterval(-BrickConfig.archiveAfter)
+        for space in state.spaces {
+            for tab in space.today where tab.lastActiveAt < cutoff && tab.id != space.selectedItemID {
+                close(tab.id)
+            }
+        }
+    }
+
+    func closeAll(completion: @escaping () -> Void) {
+        saveNow()
+        BKEngine.closeAllTabs(completion: completion)
+    }
+
+    // MARK: Search (command bar)
+
+    struct Match: Identifiable {
+        let id: UUID
+        let title: String
+        let url: String
+        let spaceName: String?
+    }
+
+    func search(_ query: String) -> [Match] {
+        let q = query.lowercased()
+        guard !q.isEmpty else { return [] }
+        var results: [Match] = []
+        func consider(_ items: [SidebarItem], _ spaceName: String?) {
+            for item in items {
+                guard let data = item.tabData else { continue }
+                let title = live[item.id]?.title ?? item.title
+                if title.lowercased().contains(q) || data.url.lowercased().contains(q) {
+                    results.append(Match(id: item.id, title: title, url: data.url, spaceName: spaceName))
+                }
+            }
+        }
+        consider(state.favorites, nil)
+        for space in state.spaces { consider(space.pinned.allTabs + space.today, space.name) }
+        return Array(results.prefix(8))
+    }
+
+    func reveal(_ id: UUID) {
+        if case .pinned(let s) = location(of: id), let i = state.spaces.firstIndex(where: { $0.id == s }) {
+            state.selectedSpaceID = state.spaces[i].id
+        } else if case .today(let s) = location(of: id), let i = state.spaces.firstIndex(where: { $0.id == s }) {
+            state.selectedSpaceID = state.spaces[i].id
+        }
+        select(id)
+    }
+}
+
+// MARK: - BKTabDelegate
+
+extension BrowserStore: BKTabDelegate {
+    private func id(for tab: BKTab) -> UUID? { idsByTab[ObjectIdentifier(tab)] }
+
+    func tab(_ tab: BKTab, didChangeTitle title: String) {
+        guard let id = id(for: tab) else { return }
+        live[id, default: LiveTabState()].title = title
+        if case .today = location(of: id) { mutateItem(id) { $0.title = title } }
+    }
+
+    func tab(_ tab: BKTab, didChangeURL url: String) {
+        guard let id = id(for: tab) else { return }
+        live[id, default: LiveTabState()].url = url
+        mutateItem(id) { item in
+            if case .tab(var data) = item.kind, data.currentURL != url {
+                data.currentURL = url
+                item.kind = .tab(data)
+            }
+        }
+    }
+
+    func tab(_ tab: BKTab, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool) {
+        guard let id = id(for: tab) else { return }
+        live[id, default: LiveTabState()].isLoading = loading
+        live[id]?.canGoBack = canGoBack
+        live[id]?.canGoForward = canGoForward
+    }
+
+    func tab(_ tab: BKTab, didChangeFaviconURL url: String) {
+        guard let id = id(for: tab) else { return }
+        mutateItem(id) { item in
+            if case .tab(var data) = item.kind, data.faviconURL != url {
+                data.faviconURL = url
+                item.kind = .tab(data)
+            }
+        }
+    }
+
+    func tab(_ tab: BKTab, requestsNewTabWithURL url: String, foreground: Bool) {
+        openTab(url, foreground: foreground)
+    }
+
+    func tabDidStartNavigation(_ tab: BKTab) {
+        guard let id = id(for: tab) else { return }
+        live[id, default: LiveTabState()].blocked = 0
+    }
+
+    func tab(_ tab: BKTab, didBlockRequestToURL url: String) {
+        guard let id = id(for: tab) else { return }
+        live[id, default: LiveTabState()].blocked += 1
+    }
+
+    func tabDidClose(_ tab: BKTab) {
+        guard let id = id(for: tab) else { return }
+        tabs[id] = nil
+        idsByTab[ObjectIdentifier(tab)] = nil
+        live[id] = nil
+    }
+}

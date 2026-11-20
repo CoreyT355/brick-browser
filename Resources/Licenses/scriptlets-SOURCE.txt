@@ -1,0 +1,4 @@
+Scriptlet library: release 1.76.6
+Source (complete, unmodified): https://github.com/gorhill/uBlock/tree/1.76.6/src/js/resources
+Archive: https://codeload.github.com/gorhill/uBlock/tar.gz/refs/tags/1.76.6
+Converted by scripts/build-scriptlets.mjs (function source is base64-encoded verbatim).

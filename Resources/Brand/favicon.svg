@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Brick</title>
+  <!-- Simplified mark for 16–64px: same brick, chunkier face, no background -->
+  <g stroke-linejoin="round" stroke-width="3">
+    <path d="M6 24 L13 17 L58 17 L51 24 Z" fill="#F99B74" stroke="#F99B74"/>
+    <path d="M51 24 L58 17 L58 44 L51 52 Z" fill="#A9341F" stroke="#A9341F"/>
+    <path d="M6 24 H51 V52 H6 Z" fill="#E4553A" stroke="#E4553A"/>
+  </g>
+  <ellipse cx="21" cy="35" rx="5" ry="6" fill="#FFFFFF"/>
+  <ellipse cx="36" cy="35" rx="5" ry="6" fill="#FFFFFF"/>
+  <circle cx="22.5" cy="34" r="2.8" fill="#2A1209"/>
+  <circle cx="37.5" cy="34" r="2.8" fill="#2A1209"/>
+  <path d="M24 44 Q28.5 48.5 33 44" fill="none" stroke="#4A170B" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

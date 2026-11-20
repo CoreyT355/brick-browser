@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Builds Brick with SwiftPM and assembles build/Brick.app:
+#   Contents/MacOS/Brick
+#   Contents/Frameworks/Chromium Embedded Framework.framework
+#   Contents/Frameworks/Brick Helper{, (GPU), (Renderer), (Plugin), (Alerts)}.app
+# Usage: scripts/bundle.sh [debug|release]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONFIG="${1:-debug}"
+CEF="$ROOT/third_party/cef"
+APP="$ROOT/build/Brick.app"
+
+[[ -d "$CEF/libcef_dll" ]] || { echo "CEF missing: run scripts/fetch-cef.sh first"; exit 1; }
+CEF_CONFIG=Release; [[ -d "$CEF/$CEF_CONFIG" ]] || CEF_CONFIG=Debug
+FRAMEWORK="$CEF/$CEF_CONFIG/Chromium Embedded Framework.framework"
+
+cd "$ROOT"
+echo "→ brick-adblock (Rust)"
+"$ROOT/scripts/build-rust.sh"
+echo "→ swift build ($CONFIG)"
+swift build -c "$CONFIG" --product Brick
+swift build -c "$CONFIG" --product BrickHelper
+BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+
+echo "→ Assembling $APP"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
+cp "$BIN/Brick" "$APP/Contents/MacOS/Brick"
+cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/Resources/Brand/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/Resources/Adblock" "$APP/Contents/Resources/Licenses"
+cp "$ROOT/Resources/Adblock/scriptlets.json" "$APP/Contents/Resources/Adblock/"
+cp "$ROOT/Resources/Licenses/"* "$APP/Contents/Resources/Licenses/"
+cp "$CEF/CREDITS.html" "$APP/Contents/Resources/Licenses/CEF-CREDITS.html"
+ditto "$FRAMEWORK" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+
+for SUFFIX in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+  NAME="Brick Helper$SUFFIX"
+  ID_SUFFIX="$(echo "$SUFFIX" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')"
+  BUNDLE_ID="dev.brick.Brick.helper${ID_SUFFIX:+.$ID_SUFFIX}"
+  HELPER="$APP/Contents/Frameworks/$NAME.app"
+  mkdir -p "$HELPER/Contents/MacOS"
+  cp "$BIN/BrickHelper" "$HELPER/Contents/MacOS/$NAME"
+  sed -e "s/__NAME__/$NAME/g" -e "s/__ID__/$BUNDLE_ID/g" \
+    "$ROOT/Resources/HelperInfo.plist" > "$HELPER/Contents/Info.plist"
+done
+
+echo "→ Ad-hoc signing"
+SIGN=(codesign --force --sign - --timestamp=none)
+"${SIGN[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+for HELPER in "$APP/Contents/Frameworks/"*.app; do "${SIGN[@]}" "$HELPER"; done
+"${SIGN[@]}" "$APP"
+
+echo "✓ Built $APP"
+echo "  open \"$APP\"   (or run \"$APP/Contents/MacOS/Brick\" to see logs)"

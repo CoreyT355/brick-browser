@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Brick app icon</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8A6CFF"/>
+      <stop offset="0.55" stop-color="#5B43E6"/>
+      <stop offset="1" stop-color="#2E2290"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F06A47"/>
+      <stop offset="1" stop-color="#D9482F"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFB08A"/>
+      <stop offset="1" stop-color="#F7865F"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#B83C27"/>
+      <stop offset="1" stop-color="#9C3020"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="100" y="100" width="824" height="824" rx="186"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <!-- Background squircle with a faint brick-wall texture -->
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <g fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="8">
+      <path d="M100 220H924M100 340H924M100 460H924M100 580H924M100 700H924M100 820H924"/>
+      <path d="M230 100V220M450 100V220M670 100V220M890 100V220
+               M120 220V340M340 220V340M560 220V340M780 220V340
+               M230 340V460M450 340V460M670 340V460M890 340V460
+               M120 460V580M340 460V580M560 460V580M780 460V580
+               M230 580V700M450 580V700M670 580V700M890 580V700
+               M120 700V820M340 700V820M560 700V820M780 700V820
+               M230 820V924M450 820V924M670 820V924M890 820V924"/>
+    </g>
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+  </g>
+
+  <!-- Shadow -->
+  <ellipse cx="540" cy="770" rx="300" ry="34" fill="#140C4A" opacity="0.45" filter="url(#soft)"/>
+
+  <!-- The brick (3/4 view, rounded joins) -->
+  <g stroke-linejoin="round" stroke-width="28">
+    <path d="M222 420 L302 344 L842 344 L762 420 Z" fill="url(#top)" stroke="url(#top)"/>
+    <path d="M762 420 L842 344 L842 642 L762 728 Z" fill="url(#side)" stroke="url(#side)"/>
+    <path d="M222 420 H762 V728 H222 Z" fill="url(#front)" stroke="url(#front)"/>
+  </g>
+  <!-- Top-face highlight + texture speckles -->
+  <path d="M318 368 H700" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="12" stroke-linecap="round"/>
+  <g fill="#A8331F" opacity="0.35">
+    <circle cx="270" cy="470" r="7"/><circle cx="716" cy="690" r="9"/><circle cx="300" cy="700" r="6"/>
+    <circle cx="730" cy="470" r="6"/><circle cx="805" cy="520" r="7"/><circle cx="812" cy="610" r="5"/>
+  </g>
+
+  <!-- Face -->
+  <g>
+    <ellipse cx="404" cy="552" rx="46" ry="56" fill="#FFFFFF"/>
+    <ellipse cx="584" cy="552" rx="46" ry="56" fill="#FFFFFF"/>
+    <circle cx="416" cy="540" r="25" fill="#2A1209"/>
+    <circle cx="596" cy="540" r="25" fill="#2A1209"/>
+    <circle cx="426" cy="530" r="8" fill="#FFFFFF"/>
+    <circle cx="606" cy="530" r="8" fill="#FFFFFF"/>
+    <ellipse cx="320" cy="642" rx="38" ry="22" fill="#FF9E8A" opacity="0.75"/>
+    <ellipse cx="668" cy="642" rx="38" ry="22" fill="#FF9E8A" opacity="0.75"/>
+    <path d="M438 640 Q494 700 550 640" fill="none" stroke="#4A170B" stroke-width="20" stroke-linecap="round"/>
+  </g>
+</svg>
