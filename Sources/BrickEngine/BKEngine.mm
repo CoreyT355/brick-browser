@@ -577,6 +577,9 @@ class BKClient : public BKBaseClient,
     _view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _view.wantsLayer = YES;
+    _view.layer.cornerRadius = 10;  // Chromium's composited layer needs its own clip to show the card's rounding
+    _view.layer.cornerCurve = kCACornerCurveContinuous;
+    _view.layer.masksToBounds = YES;
   }
   return self;
 }
@@ -624,6 +627,10 @@ class BKClient : public BKBaseClient,
   NSView *bv = self.browserView;
   bv.frame = _view.bounds;
   bv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  bv.wantsLayer = YES;
+  bv.layer.cornerRadius = 10;
+  bv.layer.cornerCurve = kCACornerCurveContinuous;
+  bv.layer.masksToBounds = YES;
 }
 
 - (void)bk_browserDidClose {

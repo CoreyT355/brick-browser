@@ -41,6 +41,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         })
         webCard.wantsLayer = true
         webCard.layer?.cornerRadius = 10
+        webCard.layer?.cornerCurve = .continuous
         webCard.layer?.masksToBounds = true
         webCard.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         webCard.shadow = NSShadow()

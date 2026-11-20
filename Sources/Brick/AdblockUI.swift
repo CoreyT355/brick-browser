@@ -104,5 +104,11 @@ struct ShieldPopover: View {
         }
         .padding(16)
         .frame(width: 320)
+        // The popover window's appearance and the sidebar's forced colour scheme
+        // disagree (dark text on dark material, or half of each), so depend on
+        // neither: draw an opaque light card with a matching light scheme.
+        .background(Color(white: 0.97).ignoresSafeArea())
+        .environment(\.colorScheme, .light)
+        .preferredColorScheme(.light)
     }
 }
