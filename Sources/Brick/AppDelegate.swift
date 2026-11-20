@@ -14,13 +14,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
+        store.adblock.start()
         main = MainWindowController(store: store)
         main.showWindow(nil)
         main.window?.makeKeyAndOrderFront(nil)
         main.restoreSelection()
         NSApp.activate(ignoringOtherApps: true)
 
-        store.adblock.start()
         store.archiveStaleTabs()
         archiveTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             self?.store.archiveStaleTabs()

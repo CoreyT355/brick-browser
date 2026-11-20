@@ -63,6 +63,20 @@ pub unsafe extern "C" fn ba_engine_load(path: *const c_char) -> *mut BAEngine {
     Box::into_raw(Box::new(BAEngine { engine }))
 }
 
+/// Builds an engine from bytes written by ba_engine_save (sent to sandboxed renderers over IPC,
+/// which cannot read files). NULL on failure.
+#[no_mangle]
+pub unsafe extern "C" fn ba_engine_from_bytes(bytes: *const u8, len: usize) -> *mut BAEngine {
+    if bytes.is_null() {
+        return ptr::null_mut();
+    }
+    let mut engine = Engine::default();
+    if engine.deserialize(std::slice::from_raw_parts(bytes, len)).is_err() {
+        return ptr::null_mut();
+    }
+    Box::into_raw(Box::new(BAEngine { engine }))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ba_engine_save(engine: *const BAEngine, path: *const c_char) -> bool {
     let (Some(e), Some(path)) = (engine.as_ref(), str_arg(path)) else { return false };

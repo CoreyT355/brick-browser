@@ -16,6 +16,8 @@ typedef struct BAEngine BAEngine;
 BAEngine *ba_engine_from_lists(const char *const *lists, const bool *trusted, size_t count);
 /// Loads an engine previously written by ba_engine_save. NULL on failure.
 BAEngine *ba_engine_load(const char *path);
+/// Same, from an in-memory copy of the saved file.
+BAEngine *ba_engine_from_bytes(const unsigned char *bytes, size_t len);
 bool ba_engine_save(const BAEngine *engine, const char *path);
 /// Loads scriptlet/redirect resources (JSON array of adblock `Resource`s).
 bool ba_engine_use_resources_json(BAEngine *engine, const char *json);

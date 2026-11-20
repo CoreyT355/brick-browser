@@ -10,12 +10,16 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <vector>
 #include <shared_mutex>
 
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
 #include "include/cef_browser.h"
+#include "include/base/cef_callback.h"
 #include "include/cef_client.h"
+#include "include/cef_task.h"
+#include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_library_loader.h"
 
 #include "brick_adblock.h"
@@ -97,17 +101,47 @@ static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
   return ba_should_block(gAdblock, url.c_str(), source.c_str(), BKAdblockType(type));
 }
 
-/// Mirrors enabled/disabledHosts to disk for renderer processes.
-static void BKWriteDisabledHosts() {
-  if (!gAdblockDirectory) return;
-  NSString *path = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kDisabledHostsFile)];
-  std::ofstream out(path.UTF8String, std::ios::trunc);
-  if (!gAdblockEnabled) out << "*\n";
+// What sandboxed renderers need, kept in memory so it can be pushed over IPC.
+static std::string gEngineBytes, gResourcesJSON;  // guarded by gAdblockLock
+static int gEngineGeneration = 0;
+
+/// Snapshot of the blocker state for renderers. `withEngine` is false for toggle-only updates.
+static CefRefPtr<CefDictionaryValue> BKBlockerState(bool withEngine) {
+  CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
   std::shared_lock lock(gAdblockLock);
-  for (auto &h : gDisabledHosts) out << h << "\n";
+  std::string hosts;
+  if (!gAdblockEnabled) hosts += "*\n";
+  for (auto &h : gDisabledHosts) hosts += h + "\n";
+  d->SetString(brick::kKeyDisabledHosts, hosts);
+  if (withEngine && !gEngineBytes.empty()) {
+    d->SetInt(brick::kKeyGeneration, gEngineGeneration);
+    d->SetBinary(brick::kKeyEngine, CefBinaryValue::Create(gEngineBytes.data(), gEngineBytes.size()));
+    d->SetString(brick::kKeyResources, gResourcesJSON);
+  }
+  return d;
 }
 
-/// Browser-process CefApp: tells every child process where the engine lives.
+/// Pushes the state to every open tab's renderer. Safe from any thread.
+static void BKSendBlockerState(bool withEngine) {
+  for (auto &entry : gBrowsers) {
+    // Every frame, not just the main one: cross-site iframes can live in their own renderer processes.
+    std::vector<CefString> ids;
+    entry.second->GetFrameIdentifiers(ids);
+    for (auto &id : ids) {
+      CefRefPtr<CefFrame> frame = entry.second->GetFrameByIdentifier(id);
+      if (!frame) continue;
+      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(brick::kAdblockMessage);
+      msg->GetArgumentList()->SetDictionary(0, BKBlockerState(withEngine));
+      frame->SendProcessMessage(PID_RENDERER, msg);
+    }
+  }
+}
+
+static void BKBroadcastBlockerState(bool withEngine) {
+  if (CefCurrentlyOn(TID_UI)) BKSendBlockerState(withEngine);
+  else CefPostTask(TID_UI, CefCreateClosureTask(base::BindOnce(&BKSendBlockerState, withEngine)));
+}
+
 /// Dev builds (scripts/bundle.sh sets BrickMockKeychain in Info.plist) keep Chromium's
 /// cookie-encryption key in memory instead of the login keychain. Every rebuild gets a
 /// new ad-hoc signature, so macOS would otherwise re-ask for "Chromium Safe Storage"
@@ -125,8 +159,6 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
   }
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
     if (BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
-    if (gAdblockDirectory)
-      command_line->AppendSwitchWithValue(brick::kAdblockDirSwitch, gAdblockDirectory.UTF8String);
   }
  private:
   IMPLEMENT_REFCOUNTING(BKBrowserApp);
@@ -256,6 +288,15 @@ class BKBaseClient : public CefClient,
   virtual void DidBlock(NSString *url) {}
 
   // CefRequestHandler
+  /// A renderer process (new tab, or a cross-site navigation that swapped processes) just came up;
+  /// it can't read the engine from disk, so hand it the current state.
+  void OnRenderViewReady(CefRefPtr<CefBrowser> browser) override {
+    CefRefPtr<CefFrame> frame = browser->GetMainFrame();
+    if (!frame) return;
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(brick::kAdblockMessage);
+    msg->GetArgumentList()->SetDictionary(0, BKBlockerState(true));
+    frame->SendProcessMessage(PID_RENDERER, msg);
+  }
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
       bool is_navigation, bool is_download, const CefString &request_initiator,
@@ -443,6 +484,7 @@ class BKClient : public BKBaseClient,
     // keeps working (OAuth / "Sign in with …" flows depend on it).
     if (target_disposition == CEF_WOD_NEW_POPUP) {
       client = new BKPopupClient();
+      extra_info = BKBlockerState(true);
       return false;
     }
 
@@ -492,7 +534,7 @@ class BKClient : public BKBaseClient,
   CefMainArgs mainArgs(*_NSGetArgc(), *_NSGetArgv());
 
   CefSettings settings;
-  settings.no_sandbox = true;  // TODO: link cef_sandbox and enable for release
+  settings.no_sandbox = false;  // helpers initialise the sandbox themselves (BrickHelper/main.cc)
   CefString(&settings.root_cache_path) = cachePath.UTF8String;
   CefString(&settings.cache_path) = cachePath.UTF8String;
   CefString(&settings.locale) = NSLocale.currentLocale.languageCode.UTF8String ?: "en";
@@ -562,7 +604,7 @@ class BKClient : public BKBaseClient,
     CefBrowserSettings browserSettings;
     _client = new BKClient(self);
     CefRefPtr<CefBrowser> browser = CefBrowserHost::CreateBrowserSync(
-        info, _client, _pendingURL.UTF8String, browserSettings, nullptr, nullptr);
+        info, _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true), nullptr);
     [self bk_didCreateBrowser:browser];
   }
   self.browserView.hidden = NO;
@@ -644,7 +686,7 @@ class BKClient : public BKBaseClient,
 + (BOOL)enabled { return gAdblockEnabled; }
 + (void)setEnabled:(BOOL)enabled {
   gAdblockEnabled = enabled;
-  BKWriteDisabledHosts();
+  BKBroadcastBlockerState(false);
 }
 
 + (NSSet<NSString *> *)disabledHosts {
@@ -659,17 +701,22 @@ class BKClient : public BKBaseClient,
     gDisabledHosts.clear();
     for (NSString *h in hosts) gDisabledHosts.insert(h.lowercaseString.UTF8String);
   }
-  BKWriteDisabledHosts();
+  BKBroadcastBlockerState(false);
 }
 
-+ (void)installEngine:(BAEngine *)engine {
++ (void)installEngine:(BAEngine *)engine bytesFromFile:(NSString *)path resources:(NSString *)resources {
+  NSData *bytes = [NSData dataWithContentsOfFile:path];
   BAEngine *old;
   {
     std::unique_lock lock(gAdblockLock);
     old = gAdblock;
     gAdblock = engine;
+    gEngineBytes.assign((const char *)bytes.bytes, bytes.length);
+    gResourcesJSON = resources ? resources.UTF8String : "";
+    gEngineGeneration++;
   }
   if (old) ba_engine_free(old);
+  BKBroadcastBlockerState(true);
 }
 
 + (BOOL)loadSavedEngine {
@@ -680,8 +727,7 @@ class BKClient : public BKBaseClient,
   NSString *resources = [gAdblockDirectory stringByAppendingPathComponent:@(brick::kResourcesFile)];
   NSString *json = [NSString stringWithContentsOfFile:resources encoding:NSUTF8StringEncoding error:nil];
   if (json) ba_engine_use_resources_json(engine, json.UTF8String);
-  [self installEngine:engine];
-  BKWriteDisabledHosts();
+  [self installEngine:engine bytesFromFile:path resources:json];
   return YES;
 }
 
@@ -708,8 +754,7 @@ class BKClient : public BKBaseClient,
     [resourcesJSON writeToFile:resources atomically:YES encoding:NSUTF8StringEncoding error:nil];
     ba_engine_use_resources_json(engine, resourcesJSON.UTF8String);
   }
-  [self installEngine:engine];
-  BKWriteDisabledHosts();
+  [self installEngine:engine bytesFromFile:path resources:resourcesJSON];
   return YES;
 }
 

@@ -7,11 +7,18 @@
 
 namespace brick {
 
-constexpr const char *kAdblockDirSwitch = "brick-adblock-dir";
 constexpr const char *kEngineFile = "engine.dat";
 constexpr const char *kResourcesFile = "resources.json";
+
+// Sandboxed renderers can't read files, so the browser process pushes the blocker state to them:
+// in CefBrowserHost::CreateBrowser's extra_info, and afterwards as this process message
+// (argument 0 is a dictionary with the same keys).
+constexpr const char *kAdblockMessage = "brick-adblock-state";
+constexpr const char *kKeyGeneration = "gen";        // int; bumped whenever the engine changes
+constexpr const char *kKeyEngine = "engine";         // binary; ba_engine_save output
+constexpr const char *kKeyResources = "resources";   // string; scriptlet resources JSON
 /// One hostname per line. A line containing just "*" means blocking is off everywhere.
-constexpr const char *kDisabledHostsFile = "disabled-hosts.txt";
+constexpr const char *kKeyDisabledHosts = "disabled";
 
 /// "https://www.Example.com:443/x" -> "example.com"
 inline std::string SiteHost(const std::string &url) {
@@ -44,11 +51,15 @@ inline bool HostDisabled(const std::set<std::string> &disabled, std::string host
   return false;
 }
 
-inline std::set<std::string> ReadDisabledHosts(const std::string &path) {
+inline std::set<std::string> ParseDisabledHosts(const std::string &text) {
   std::set<std::string> hosts;
-  std::ifstream in(path);
-  for (std::string line; std::getline(in, line);)
-    if (!line.empty()) hosts.insert(line);
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t nl = text.find('\n', pos);
+    if (nl == std::string::npos) nl = text.size();
+    if (nl > pos) hosts.insert(text.substr(pos, nl - pos));
+    pos = nl + 1;
+  }
   return hosts;
 }
 

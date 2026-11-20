@@ -65,7 +65,7 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 ## Ad Blocker
 
 - **Network blocking:** every subresource request is checked on CEF's IO thread (`OnBeforeResourceLoad`) and cancelled on a match.
-- **Cosmetic filtering:** each renderer loads the compiled engine and, when a page's JS context is created (before any page script runs), injects site-specific hiding CSS and resolves generic class/id rules as elements appear.
+- **Cosmetic filtering:** the browser process pushes the compiled engine to each (sandboxed) renderer over IPC, and when a page's JS context is created (before any page script runs), injects site-specific hiding CSS and resolves generic class/id rules as elements appear.
 - **Lists:** EasyList, EasyPrivacy and the uAssets community lists are **downloaded at runtime** from their publishers (nothing is bundled) and refreshed every 4 days. The uAssets lists are marked trusted, as uBlock-style blockers do.
 - **Per-site toggle:** the shield next to the URL pill shows the blocked count and toggles blocking per site or globally.
 - **Scriptlets (`##+js(...)`)** handle YouTube ads and anti-adblock walls. The scriptlet library (GPLv3, © Raymond Hill and contributors) is **bundled** as `Resources/Adblock/scriptlets.json`, converted verbatim from a pinned upstream release by `scripts/update-scriptlets.sh`. At runtime it's merged with Brave's extra resources into `resources.json`. Trusted-only scriptlets run only for the uAssets lists.
@@ -80,11 +80,11 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
 - `~/Library/Application Support/Brick/State.json` holds the sidebar tree, Spaces, favorites and archive.
 - `~/Library/Application Support/Brick/Chromium/` holds the Chromium profile (cookies, cache, storage).
-- `~/Library/Application Support/Brick/Adblock/` holds downloaded lists, the compiled `engine.dat`, `resources.json` and `disabled-hosts.txt` (read by renderers).
+- `~/Library/Application Support/Brick/Adblock/` holds downloaded lists, the compiled `engine.dat`, `resources.json` and `disabled-hosts.txt` (the browser process reads these and pushes the state to renderers, which can't read disk).
 
 ## Known gaps / next steps
 
-- **Sandbox is off** (`no_sandbox = true`). Turning it on needs the *standard* CEF distribution (the minimal one has no `cef_sandbox`), linking it into the helper, and a Developer ID signature.
+- **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files. A release build still needs Developer ID signing and notarization.
 - **Release builds need `rustup`, not Homebrew's Rust.** Homebrew's prebuilt Rust standard library targets macOS 26 (the linker warns about it), so a Brew-built Brick may not launch on macOS 14/15. rustup's std targets macOS 11.
 - **Stored permission choices** can't be reviewed or reset yet (see Permissions above).
 - **Chrome extensions:** CEF's Chrome runtime can load extensions, but there is no UI for them yet.
