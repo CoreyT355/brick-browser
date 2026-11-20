@@ -14,8 +14,16 @@ struct SidebarView: View {
     }
 
     private var space: Space { store.currentSpace }
+    private var palette: SidebarPalette { SidebarPalette(theme: space.theme) }
 
     var body: some View {
+        content
+            .environment(\.sidebarPalette, palette)
+            .environment(\.colorScheme, palette.colorScheme)
+            .foregroundStyle(palette.primary)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
             urlPill
@@ -28,7 +36,7 @@ struct SidebarView: View {
                     }
                     if space.pinned.isEmpty {
                         Text("Drag tabs here to pin them")
-                            .font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
+                            .font(.caption).foregroundStyle(palette.secondary).padding(.vertical, 6)
                     }
                     todayDivider
                     newTabRow
@@ -76,11 +84,11 @@ struct SidebarView: View {
                 HStack {
                     Text(url?.displayHost ?? "Search or enter URL")
                         .lineLimit(1)
-                        .foregroundStyle(url == nil ? .secondary : .primary)
+                        .foregroundStyle(url == nil ? palette.secondary : palette.primary)
                     Spacer()
                 }
                 .padding(.horizontal, 10).frame(height: 30)
-                .background(.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                .background(palette.wellFill, in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -91,11 +99,15 @@ struct SidebarView: View {
     private var favorites: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
             ForEach(store.state.favorites) { item in
+                let selected = store.selectedItemID == item.id
                 Button { store.select(item.id) } label: {
                     Favicon(item: item, size: 20)
                         .frame(maxWidth: .infinity).frame(height: 44)
-                        .background(.white.opacity(store.selectedItemID == item.id ? 0.7 : 0.25),
+                        .background(selected ? palette.selectedFill : palette.tileFill,
                                     in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(selected ? palette.selectedStroke : .clear))
+                        .shadow(color: .black.opacity(selected ? 0.14 : 0), radius: 3, y: 1)
                 }
                 .buttonStyle(.plain)
                 .help(item.title)
@@ -109,7 +121,7 @@ struct SidebarView: View {
     private var spaceHeader: some View {
         HStack(spacing: 6) {
             Text(space.icon)
-            Text(space.name).font(.headline)
+            Text(space.name).font(.headline).foregroundStyle(palette.primary)
             Spacer()
         }
         .padding(.horizontal, 6)
@@ -131,10 +143,10 @@ struct SidebarView: View {
 
     private var todayDivider: some View {
         HStack {
-            Rectangle().fill(.primary.opacity(0.15)).frame(height: 1)
+            Rectangle().fill(palette.divider).frame(height: 1)
             if !space.today.isEmpty {
                 Button("Clear") { store.clearToday() }
-                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                    .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(palette.secondary)
             }
         }
         .padding(.vertical, 8)
@@ -149,7 +161,7 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(palette.secondary)
     }
 
     private var footer: some View {
@@ -158,10 +170,13 @@ struct SidebarView: View {
                 .popover(isPresented: $showArchive) { ArchiveView(store: store) }
             Spacer()
             ForEach(Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
+                let active = s.id == space.id
                 Button { store.selectSpace(at: i) } label: {
                     Text(s.icon)
                         .font(.system(size: 13))
-                        .opacity(s.id == space.id ? 1 : 0.45)
+                        .opacity(active ? 1 : 0.75)
+                        .frame(width: 24, height: 24)
+                        .background(active ? palette.tileFill : .clear, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("\(s.name)  ⌃\(i + 1)")
@@ -208,6 +223,7 @@ struct SidebarRow: View {
     let depth: Int
     var onRename: (SidebarView.RenameTarget) -> Void
     @State private var hovering = false
+    @Environment(\.sidebarPalette) private var palette
 
     var body: some View {
         switch item.kind {
@@ -223,21 +239,31 @@ struct SidebarRow: View {
         let title = live?.title ?? item.title
         return HStack(spacing: 8) {
             Favicon(item: item, size: 16)
-                .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.55)
+                .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.7)
             Text(title.isEmpty ? (item.tabData?.url.displayHost ?? "") : title)
                 .lineLimit(1)
-                .foregroundStyle(.primary)
+                .fontWeight(isSelected ? .medium : .regular)
+                .foregroundStyle(isSelected ? palette.selectedInk : palette.primary)
             Spacer(minLength: 0)
-            if live?.isLoading == true { ProgressView().controlSize(.mini) }
+            if live?.isLoading == true {
+                LoadingSpinner(color: isSelected ? palette.selectedInk : palette.icon)
+            }
             if hovering {
                 Button { store.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.7) : palette.secondary)
             }
         }
         .padding(.leading, 8 + CGFloat(depth) * 14).padding(.trailing, 8)
         .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(.white.opacity(isSelected ? 0.75 : (hovering ? 0.25 : 0))))
+        // The selected pill is near-white on every theme, so render its content light.
+        .environment(\.colorScheme, isSelected ? .light : palette.colorScheme)
+        .background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isSelected ? palette.selectedFill : (hovering ? palette.hoverFill : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? palette.selectedStroke : .clear))
+                .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 3, y: 1)
+        }
         .contentShape(Rectangle())
         .onTapGesture { store.select(item.id) }
         .onHover { hovering = $0 }
@@ -252,12 +278,15 @@ struct SidebarRow: View {
     private func folderRows(_ folder: FolderData) -> some View {
         HStack(spacing: 8) {
             Image(systemName: folder.isExpanded ? "folder" : "folder.fill").frame(width: 16)
-            Text(item.title).lineLimit(1)
+                .foregroundStyle(palette.icon)
+            Text(item.title).lineLimit(1).foregroundStyle(palette.primary)
             Spacer()
         }
         .padding(.leading, 8 + CGFloat(depth) * 14)
         .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? palette.hoverFill : .clear))
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .onTapGesture { store.toggleFolder(item.id) }
         .dropDestination(for: String.self) { ids, _ in
             guard let loc = store.location(of: item.id) else { return false }
@@ -344,6 +373,22 @@ extension BrowserStore {
 
 // MARK: - Small views
 
+/// Theme-colored spinner (the system mini spinner ignores tint and washes out).
+struct LoadingSpinner: View {
+    let color: Color
+    @State private var spinning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0.15, to: 0.85)
+            .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            .frame(width: 11, height: 11)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .animation(.linear(duration: 0.8).repeatForever(autoreverses: false), value: spinning)
+            .onAppear { spinning = true }
+    }
+}
+
 struct Favicon: View {
     let item: SidebarItem
     let size: CGFloat
@@ -370,6 +415,7 @@ struct IconButton: View {
     let symbol: String
     var disabled = false
     let action: () -> Void
+    @Environment(\.sidebarPalette) private var palette
 
     init(_ symbol: String, disabled: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
@@ -383,7 +429,7 @@ struct IconButton: View {
                 .frame(width: 22, height: 22).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(disabled ? 0.3 : 0.75))
+        .foregroundStyle(disabled ? palette.iconDisabled : palette.icon)
         .disabled(disabled)
     }
 }

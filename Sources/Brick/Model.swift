@@ -18,7 +18,7 @@ struct SpaceTheme: Codable, Hashable {
         SpaceTheme(top: RGB(r: 0.98, g: 0.70, b: 0.52), bottom: RGB(r: 0.96, g: 0.50, b: 0.60)),
         SpaceTheme(top: RGB(r: 0.45, g: 0.85, b: 0.72), bottom: RGB(r: 0.35, g: 0.62, b: 0.88)),
         SpaceTheme(top: RGB(r: 0.92, g: 0.88, b: 0.55), bottom: RGB(r: 0.62, g: 0.85, b: 0.55)),
-        SpaceTheme(top: RGB(r: 0.40, g: 0.42, b: 0.50), bottom: RGB(r: 0.22, g: 0.23, b: 0.30)),
+        SpaceTheme(top: RGB(r: 0.34, g: 0.36, b: 0.44), bottom: RGB(r: 0.20, g: 0.21, b: 0.28)),
     ]
 }
 

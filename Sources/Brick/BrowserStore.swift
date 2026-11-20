@@ -32,6 +32,14 @@ final class BrowserStore: NSObject, ObservableObject {
     private var idsByTab: [ObjectIdentifier: UUID] = [:]
     private var saveWork: DispatchWorkItem?
     private let stateURL = BrickConfig.supportDirectory.appendingPathComponent("State.json")
+    private var persistent = true
+
+    /// In-memory store (snapshots, previews): never reads or writes State.json.
+    init(previewState: BrickState) {
+        persistent = false
+        state = previewState
+        super.init()
+    }
 
     override init() {
         if let data = try? Data(contentsOf: stateURL),
@@ -47,6 +55,7 @@ final class BrowserStore: NSObject, ObservableObject {
     // MARK: Persistence
 
     private func scheduleSave() {
+        guard persistent else { return }
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveWork = work
@@ -54,6 +63,7 @@ final class BrowserStore: NSObject, ObservableObject {
     }
 
     func saveNow() {
+        guard persistent else { return }
         saveWork?.cancel()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -342,6 +352,12 @@ final class BrowserStore: NSObject, ObservableObject {
         select(id)
     }
 }
+
+#if DEBUG
+extension BrowserStore {
+    func setPreviewLive(_ id: UUID, _ state: LiveTabState) { live[id] = state }
+}
+#endif
 
 // MARK: - BKTabDelegate
 

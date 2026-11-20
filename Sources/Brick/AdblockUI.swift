@@ -5,6 +5,7 @@ struct ShieldButton: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var adblock: AdblockService
     @State private var open = false
+    @Environment(\.sidebarPalette) private var palette
 
     init(store: BrowserStore) {
         self.store = store
@@ -29,7 +30,8 @@ struct ShieldButton: View {
                 }
             }
             .padding(.horizontal, 7).frame(height: 30)
-            .background(.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(active ? palette.primary : palette.secondary)
+            .background(palette.wellFill, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

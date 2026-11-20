@@ -1,6 +1,10 @@
 import AppKit
 import BrickEngine
 
+#if DEBUG
+SidebarSnapshots.runIfRequested()  // --snapshot-sidebar=<dir>: render and exit
+#endif
+
 // 1. Load the Chromium Embedded Framework from Contents/Frameworks.
 guard BKEngine.loadFramework() else {
     fatalError("Brick: could not load Chromium Embedded Framework. Run scripts/bundle.sh and launch build/Brick.app.")
