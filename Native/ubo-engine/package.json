@@ -1,0 +1,7 @@
+{
+  "name": "brick-ubo-engine",
+  "private": true,
+  "type": "module",
+  "description": "Bundles uBlock Origin's filtering engines (GPLv3) for Brick. See scripts/build-ubo-engine.mjs.",
+  "devDependencies": { "esbuild": "0.25.5" }
+}
