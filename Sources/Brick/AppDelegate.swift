@@ -87,6 +87,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func devTools(_ sender: Any?) { store.selectedTab?.showDevTools() }
     @objc func togglePin(_ sender: Any?) { store.selectedItemID.map(store.togglePin) }
     @objc func nextTab(_ sender: Any?) { store.selectAdjacentTab(+1) }
+    @objc func reopenClosedTab(_ sender: Any?) { store.reopenClosedTab() }
+    @objc func hardReload(_ sender: Any?) { store.selectedTab?.reloadIgnoringCache() }
+    @objc func selectPinnedTab(_ sender: NSMenuItem) { store.selectPinned(at: sender.tag) }
+    @objc func nextSpace(_ sender: Any?) { store.selectAdjacentSpace(+1) }
+    @objc func previousSpace(_ sender: Any?) { store.selectAdjacentSpace(-1) }
+    @objc func copyURLAsMarkdown(_ sender: Any?) {
+        guard let id = store.selectedItemID,
+              let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
+        let title = (store.live[id]?.title ?? store.item(id)?.title ?? url)
+            .replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("[\(title)](\(url))", forType: .string)
+    }
     @objc func previousTab(_ sender: Any?) { store.selectAdjacentTab(-1) }
     /// Chromium's view sees key equivalents before the menu does and can swallow
     /// chords like ⌘⇧C. Offer ⌘-chords to the main menu first so Brick's own
@@ -95,8 +108,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installShortcutMonitor() {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags.contains(.command),
-                  let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return event }
+            guard let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return event }
+            // ⌃Tab and ⌃1…⌃9 (Spaces) are Control chords the page would otherwise get first.
+            if !flags.contains(.command) {
+                let controlChord = flags.contains(.control) && (key == "\t" || key.first!.isNumber)
+                return controlChord && NSApp.mainMenu?.performKeyEquivalent(with: event) == true ? nil : event
+            }
             let shift = flags.contains(.shift)
             let editing: Set<String> = ["c", "v", "x", "a", "z", "y"]
             if editing.contains(key) && !(shift && key == "c") && !flags.contains(.option) { return event }
@@ -151,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Space", #selector(newSpace), "n", [.command, .shift], target: self),
             .separator(),
             item("Close Tab", #selector(closeTab), "w", target: self),
+            item("Reopen Closed Tab", #selector(reopenClosedTab), "t", [.command, .shift], target: self),
         ])
         submenu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
@@ -162,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("Copy URL", #selector(copyURL), "c", [.command, .shift], target: self),
+            item("Copy URL as Markdown", #selector(copyURLAsMarkdown), "c", [.command, .shift, .option], target: self),
             .separator(),
             item("Find…", #selector(find), "f", target: self),
             item("Find Next", #selector(findNext), "g", target: self),
@@ -171,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Toggle Sidebar", #selector(toggleSidebar), "s", target: self),
             .separator(),
             item("Reload Page", #selector(reloadPage), "r", target: self),
+            item("Hard Reload", #selector(hardReload), "r", [.command, .shift], target: self),
             item("Zoom In", #selector(zoomIn), "=", target: self),
             item("Zoom Out", #selector(zoomOut), "-", target: self),
             item("Actual Size", #selector(actualSize), "0", target: self),
@@ -185,8 +205,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),
             item("Next Tab", #selector(nextTab), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option], target: self),
             item("Previous Tab", #selector(previousTab), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option], target: self),
-        ])
-        submenu("Spaces", (0..<9).map { i in
+            item("Next Tab", #selector(nextTab), "\t", .control, target: self),
+            item("Previous Tab", #selector(previousTab), "\t", [.control, .shift], target: self),
+            item("Next Tab", #selector(nextTab), "]", [.command, .shift], target: self),
+            item("Previous Tab", #selector(previousTab), "[", [.command, .shift], target: self),
+            .separator(),
+        ] + (0..<9).map { i in
+            let mi = item("Pinned Tab \(i + 1)", #selector(selectPinnedTab(_:)), "\(i + 1)", .command, target: self)
+            mi.tag = i
+            return mi
+        })
+        submenu("Spaces", [
+            item("Next Space", #selector(nextSpace), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option], target: self),
+            item("Previous Space", #selector(previousSpace), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option], target: self),
+            .separator(),
+        ] + (0..<9).map { i in
             let mi = item("Space \(i + 1)", #selector(selectSpace(_:)), "\(i + 1)", .control, target: self)
             mi.tag = i
             return mi

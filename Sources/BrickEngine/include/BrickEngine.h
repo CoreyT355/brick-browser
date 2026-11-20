@@ -78,6 +78,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)goBack;
 - (void)goForward;
 - (void)reload;
+/// Reload bypassing the HTTP cache (⌘⇧R).
+- (void)reloadIgnoringCache;
 - (void)stopLoading;
 - (void)setZoomLevel:(double)level;
 - (double)zoomLevel;

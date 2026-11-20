@@ -29,6 +29,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         buildViews()
+        installGestures()
         store.onShowTab = { [weak self] tab in self?.show(tab) }
     }
 
@@ -121,6 +122,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         findHost.isHidden = true
         shownTab?.stopFinding()
         if let browserView = shownTab?.view { window?.makeFirstResponder(browserView) }
+    }
+
+    // MARK: Trackpad gestures
+
+    private var gestureMonitor: Any?
+    private var scrollX: CGFloat = 0
+    private var scrollY: CGFloat = 0
+
+    /// Arc-style gestures. The monitor never swallows events, so page and sidebar scrolling are unaffected.
+    private func installGestures() {
+        gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.swipe, .scrollWheel]) { [weak self] event in
+            self?.handleGesture(event)
+            return event
+        }
+    }
+
+    private func handleGesture(_ event: NSEvent) {
+        guard let window, event.window === window, window.isKeyWindow else { return }
+        let sidebarEdge = store.state.sidebarVisible ? root.sidebarWidth : 0
+        let x = event.locationInWindow.x
+        switch event.type {
+        case .swipe:
+            // Swipe between pages (System Settings → Trackpad), over the page: left = forward, right = back.
+            guard x >= sidebarEdge else { return }
+            if event.deltaX > 0 { shownTab?.goForward() } else if event.deltaX < 0 { shownTab?.goBack() }
+        case .scrollWheel:
+            // Two-finger horizontal swipe on the sidebar switches Spaces.
+            guard x < sidebarEdge else { return }
+            switch event.phase {
+            case .began:
+                scrollX = 0; scrollY = 0
+            case .changed:
+                scrollX += event.scrollingDeltaX; scrollY += event.scrollingDeltaY
+            case .ended:
+                if abs(scrollX) > 90, abs(scrollX) > 2 * abs(scrollY) {
+                    store.selectAdjacentSpace(scrollX > 0 ? -1 : 1)
+                }
+                scrollX = 0; scrollY = 0
+            default:
+                break
+            }
+        default:
+            break
+        }
     }
 
     func toggleSidebar() {

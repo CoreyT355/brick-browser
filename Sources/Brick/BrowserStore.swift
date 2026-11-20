@@ -149,6 +149,23 @@ final class BrowserStore: NSObject, ObservableObject {
         select(order[(current + delta + order.count) % order.count])
     }
 
+    /// ⌘1…⌘9: favorites first, then this space's pinned tabs, as in Arc.
+    func selectPinned(at index: Int) {
+        let order = (state.favorites + currentSpace.pinned.allTabs).map(\.id)
+        guard order.indices.contains(index) else { return }
+        select(order[index])
+    }
+
+    func selectAdjacentSpace(_ delta: Int) {
+        selectSpace(at: spaceIndex + delta)  // ignored past either end
+    }
+
+    /// ⌘⇧T: the most recently closed (or auto-archived) tab.
+    func reopenClosedTab() {
+        guard let last = state.archive.first else { return }
+        restore(last)
+    }
+
     /// The CEF tab backing an item, created on demand (browser itself is lazy).
     private func tabFor(_ id: UUID) -> BKTab? {
         if let tab = tabs[id] { return tab }
