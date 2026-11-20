@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main = MainWindowController(store: store)
         main.showWindow(nil)
         main.window?.makeKeyAndOrderFront(nil)
+        main.restoreSelection()
         NSApp.activate(ignoringOtherApps: true)
 
         store.adblock.start()
@@ -70,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func newSpace(_ sender: Any?) { store.newSpace() }
     @objc func toggleSidebar(_ sender: Any?) { main.toggleSidebar() }
+    @objc func find(_ sender: Any?) { main.openFind() }
+    @objc func findNext(_ sender: Any?) { main.findStep(forward: true) }
+    @objc func findPrevious(_ sender: Any?) { main.findStep(forward: false) }
     @objc func reloadPage(_ sender: Any?) { store.selectedTab?.reload() }
     @objc func goBack(_ sender: Any?) { store.selectedTab?.goBack() }
     @objc func goForward(_ sender: Any?) { store.selectedTab?.goForward() }
@@ -138,6 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("Copy URL", #selector(copyURL), "c", [.command, .shift], target: self),
+            .separator(),
+            item("Find…", #selector(find), "f", target: self),
+            item("Find Next", #selector(findNext), "g", target: self),
+            item("Find Previous", #selector(findPrevious), "g", [.command, .shift], target: self),
         ])
         submenu("View", [
             item("Toggle Sidebar", #selector(toggleSidebar), "s", target: self),

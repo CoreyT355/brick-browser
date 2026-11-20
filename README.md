@@ -52,6 +52,15 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 | ⌘[ ⌘] ⌘R | Back, forward, reload |
 | ⇧⌘C | Copy URL |
 | ⌥⌘I | DevTools |
+| ⌘F / ⌘G / ⇧⌘G | Find in page, next, previous |
+
+## Browser behavior
+
+- **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens a real popup window so `window.opener` works (OAuth / "Sign in with …").
+- **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (there is no settings UI to undo a stored choice yet). Screen sharing is refused.
+- **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (2)`), and the Dock's Downloads stack bounces.
+- **JavaScript dialogs:** `alert`, `confirm`, `prompt` and "leave this page?" use native sheets.
+- **Dev keychain:** debug builds set `BrickMockKeychain` so Chromium keeps its cookie key in memory. Without it macOS asks for "Chromium Safe Storage" access after every rebuild (new ad-hoc signature) and the network process blocks until you click Allow. Release builds use the real keychain.
 
 ## Ad Blocker
 
@@ -75,7 +84,9 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
 ## Known gaps / next steps
 
-- **Sandbox is off** (`no_sandbox = true`). Before shipping, link `cef_sandbox` into the helper and turn it on.
+- **Sandbox is off** (`no_sandbox = true`). Turning it on needs the *standard* CEF distribution (the minimal one has no `cef_sandbox`), linking it into the helper, and a Developer ID signature.
+- **Release builds need `rustup`, not Homebrew's Rust.** Homebrew's prebuilt Rust standard library targets macOS 26 (the linker warns about it), so a Brew-built Brick may not launch on macOS 14/15. rustup's std targets macOS 11.
+- **Stored permission choices** can't be reviewed or reset yet (see Permissions above).
 - **Chrome extensions:** CEF's Chrome runtime can load extensions, but there is no UI for them yet.
 - **Split view:** the model supports adding it as another `SidebarItem.Kind`; the UI isn't built.
 - **History and omnibox suggestions:** the command bar only searches open and pinned tabs.

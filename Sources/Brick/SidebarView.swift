@@ -130,7 +130,7 @@ struct SidebarView: View {
             Button("Rename Space…") { beginRename(.space(space.id)) }
             Menu("Theme") {
                 ForEach(Array(SpaceTheme.presets.enumerated()), id: \.offset) { i, theme in
-                    Button("Theme \(i + 1)") { store.updateSpace(space.id) { $0.theme = theme } }
+                    Button(SpaceTheme.names[i]) { store.updateSpace(space.id) { $0.theme = theme } }
                 }
             }
             Button("New Folder") { store.newFolder() }
@@ -442,13 +442,13 @@ struct ArchiveView: View {
             Text("Archived Tabs").font(.headline)
             if store.state.archive.isEmpty {
                 Text("Tabs from Today are archived after 12 hours.")
-                    .foregroundStyle(.secondary).font(.caption)
+                    .foregroundStyle(.softLabel).font(.caption)
             }
             List(store.state.archive.prefix(100)) { tab in
                 Button { store.restore(tab) } label: {
                     VStack(alignment: .leading) {
                         Text(tab.title).lineLimit(1)
-                        Text(tab.url.displayHost).font(.caption).foregroundStyle(.secondary)
+                        Text(tab.url.displayHost).font(.caption).foregroundStyle(.softLabel)
                     }
                 }
                 .buttonStyle(.plain)

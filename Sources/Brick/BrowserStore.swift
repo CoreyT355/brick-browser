@@ -42,11 +42,22 @@ final class BrowserStore: NSObject, ObservableObject {
     }
 
     override init() {
+        // Must mirror saveNow(): it writes ISO-8601 dates, and the default decoder
+        // rejects them, which silently reset everyone to the starter layout on launch.
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
         if let data = try? Data(contentsOf: stateURL),
-           let decoded = try? JSONDecoder().decode(BrickState.self, from: data),
+           var decoded = try? decoder.decode(BrickState.self, from: data),
            !decoded.spaces.isEmpty {
+            decoded.migrate()
             state = decoded
         } else {
+            if FileManager.default.fileExists(atPath: stateURL.path) {
+                // Unreadable (corrupt or from a newer version): keep it instead of overwriting it.
+                let backup = stateURL.deletingLastPathComponent().appendingPathComponent("State.unreadable.json")
+                try? FileManager.default.removeItem(at: backup)
+                try? FileManager.default.copyItem(at: stateURL, to: backup)
+            }
             state = .initial()
         }
         super.init()
@@ -249,7 +260,9 @@ final class BrowserStore: NSObject, ObservableObject {
 
     /// Drag-and-drop: move an item into a container (optionally into a folder).
     func move(_ id: UUID, to destination: ItemLocation, folder: UUID? = nil, index: Int? = nil) {
-        guard id != folder, let moved = removeItem(id) else { return }
+        // A folder can't go into itself or one of its own subfolders (it would vanish with its tabs).
+        if let folder, let moving = item(id), [moving].find(folder) != nil { return }
+        guard let moved = removeItem(id) else { return }
         func insert(into list: inout [SidebarItem]) {
             if let folder {
                 list.mutate(folder) { f in

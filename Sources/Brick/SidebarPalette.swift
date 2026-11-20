@@ -45,6 +45,15 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - Tokens for system-appearance UI (popovers, command bar, find bar)
+
+extension ShapeStyle where Self == Color {
+    /// Replaces `.secondary`/`.tertiary` (3.4:1 and 1.7:1 on white) with >= 7:1 in both appearances.
+    static var softLabel: Color { Color.primary.opacity(0.72) }
+    /// Row highlight: white text on this is 5.9:1 (the system accent blue gives 3.3:1).
+    static var rowHighlight: Color { Color(red: 0.0, green: 0.36, blue: 0.86) }
+}
+
 // MARK: - Contrast math (WCAG 2.x relative luminance)
 
 extension RGB {

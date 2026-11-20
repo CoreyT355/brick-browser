@@ -27,9 +27,12 @@ std::string ReadFile(const std::string &path) {
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-long ModTime(const std::string &path) {
+// Nanosecond resolution: a per-site toggle followed quickly by a reload can
+// land in the same second as the previous write.
+long long ModTime(const std::string &path) {
   struct stat st {};
-  return stat(path.c_str(), &st) == 0 ? (long)st.st_mtimespec.tv_sec : 0;
+  if (stat(path.c_str(), &st) != 0) return 0;
+  return (long long)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
 }
 
 /// Renderer-local copy of the engine; reloaded when the browser rebuilds it.
@@ -40,7 +43,7 @@ class RendererBlocker {
   BAEngine *Engine() {
     if (dir_.empty()) return nullptr;
     std::string enginePath = dir_ + "/" + brick::kEngineFile;
-    long mtime = ModTime(enginePath);
+    long long mtime = ModTime(enginePath);
     if (mtime != engineMTime_) {
       engineMTime_ = mtime;
       if (engine_) ba_engine_free(engine_);
@@ -55,7 +58,7 @@ class RendererBlocker {
 
   bool Disabled(const std::string &topURL) {
     std::string path = dir_ + "/" + brick::kDisabledHostsFile;
-    long mtime = ModTime(path);
+    long long mtime = ModTime(path);
     if (mtime != hostsMTime_) {
       hostsMTime_ = mtime;
       disabled_ = brick::ReadDisabledHosts(path);
@@ -66,7 +69,7 @@ class RendererBlocker {
  private:
   std::string dir_;
   BAEngine *engine_ = nullptr;
-  long engineMTime_ = -1, hostsMTime_ = -1;
+  long long engineMTime_ = -1, hostsMTime_ = -1;
   std::set<std::string> disabled_;
 };
 
@@ -104,9 +107,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
+    // Any of these can be null (pre-rendered pages, frames being detached);
+    // dereferencing a null CefRefPtr aborts the whole renderer process.
+    if (!frame || !browser) return;
     std::string url = frame->GetURL().ToString();
     if (!brick::IsWebURL(url)) return;
-    std::string top = browser->GetMainFrame()->GetURL().ToString();
+    CefRefPtr<CefFrame> mainFrame = browser->GetMainFrame();
+    std::string top = mainFrame ? mainFrame->GetURL().ToString() : url;
     if (gBlocker.Disabled(brick::IsWebURL(top) ? top : url)) return;
     BAEngine *engine = gBlocker.Engine();
     if (!engine) return;

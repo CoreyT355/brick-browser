@@ -54,7 +54,7 @@ struct ShieldPopover: View {
                 Image(systemName: "shield.lefthalf.filled")
                 Text("Ad Blocker").font(.headline)
                 Spacer()
-                Text("\(blocked) blocked on this page").font(.caption).foregroundStyle(.secondary)
+                Text("\(blocked) blocked on this page").font(.caption).foregroundStyle(.softLabel)
             }
 
             if let host {
@@ -88,9 +88,9 @@ struct ShieldPopover: View {
                             Text("Updated \(date.formatted(.relative(presentation: .named)))")
                         } else { Text("Not downloaded yet") }
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.softLabel)
                     if let error = adblock.lastError {
-                        Text(error).font(.caption).foregroundStyle(.orange)
+                        Text(error).font(.caption).foregroundStyle(Color(red: 0.72, green: 0.33, blue: 0.0))
                     }
                 }
                 Spacer()
@@ -99,7 +99,7 @@ struct ShieldPopover: View {
             }
 
             Text(AdblockService.credits)
-                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                .font(.system(size: 11)).foregroundStyle(.softLabel)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)

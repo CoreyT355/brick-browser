@@ -83,7 +83,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setZoomLevel:(double)level;
 - (double)zoomLevel;
 - (void)showDevTools;
-- (void)find:(NSString *)text forward:(BOOL)forward;
+/// `findNext` NO starts a new search (typing); YES steps to the next/previous match.
+- (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext;
 - (void)stopFinding;
 /// Asynchronously destroys the browser; delegate gets -tabDidClose:.
 - (void)close;

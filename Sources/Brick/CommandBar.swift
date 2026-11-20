@@ -116,7 +116,7 @@ struct CommandBarView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.softLabel)
                 TextField("Search or enter URL…", text: $controller.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 20))
@@ -134,8 +134,8 @@ struct CommandBarView: View {
                             rowView(row)
                                 .padding(.horizontal, 12).frame(height: 40)
                                 .background(RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.accentColor.opacity(i == controller.highlighted ? 0.85 : 0)))
-                                .foregroundStyle(i == controller.highlighted ? .white : .primary)
+                                    .fill(i == controller.highlighted ? Color.rowHighlight : .clear))
+                                .foregroundStyle(i == controller.highlighted ? Color.white : Color.primary)
                                 .contentShape(Rectangle())
                                 .onTapGesture { controller.highlighted = i; controller.commit() }
                         }
@@ -160,17 +160,17 @@ struct CommandBarView: View {
                 Image(systemName: isSearch ? "magnifyingglass" : "arrow.up.right.square")
                 Text(isSearch ? "Search for “\(text)”" : url).lineLimit(1)
                 Spacer()
-                Text(controller.editingCurrentURL ? "Go" : "New Tab").font(.caption).opacity(0.7)
+                Text(controller.editingCurrentURL ? "Go" : "New Tab").font(.caption).opacity(0.85)
             }
         case .tab(let match):
             HStack {
                 Image(systemName: "square.on.square")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(match.title).lineLimit(1)
-                    Text(match.url.displayHost).font(.caption).opacity(0.7)
+                    Text(match.url.displayHost).font(.caption).opacity(0.85)
                 }
                 Spacer()
-                Text(match.spaceName.map { "Switch to Tab · \($0)" } ?? "Favorite").font(.caption).opacity(0.7)
+                Text(match.spaceName.map { "Switch to Tab · \($0)" } ?? "Favorite").font(.caption).opacity(0.85)
             }
         }
     }

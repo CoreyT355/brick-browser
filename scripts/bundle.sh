@@ -28,6 +28,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 cp "$BIN/Brick" "$APP/Contents/MacOS/Brick"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+if [[ "$CONFIG" == "debug" ]]; then
+  # No keychain prompt on every rebuild (see BKUseMockKeychain in BKEngine.mm). Not for release builds.
+  /usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"
+fi
 cp "$ROOT/Resources/Brand/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/Adblock" "$APP/Contents/Resources/Licenses"
 cp "$ROOT/Resources/Adblock/scriptlets.json" "$APP/Contents/Resources/Adblock/"

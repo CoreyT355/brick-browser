@@ -10,6 +10,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let webCard = NSView()
     private var emptyState: NSView!
     private var shownTab: BKTab?
+    private let findModel = FindBarModel()
+    private var findHost: NSHostingView<FindBarView>!
 
     init(store: BrowserStore) {
         self.store = store
@@ -50,16 +52,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         emptyState.autoresizingMask = [.width, .height]
         webCard.addSubview(emptyState)
 
+        findModel.onChange = { [weak self] text in self?.shownTab?.find(text, forward: true, findNext: false) }
+        findModel.onStep = { [weak self] text, forward in self?.shownTab?.find(text, forward: forward, findNext: true) }
+        findModel.onClose = { [weak self] in self?.closeFind() }
+        findHost = NSHostingView(rootView: FindBarView(model: findModel))
+        findHost.isHidden = true
+
         root.webCard = webCard
+        root.findBar = findHost
         root.sidebarVisible = store.state.sidebarVisible
         root.addSubview(root.background!)
         root.addSubview(root.sidebar!)
         root.addSubview(webCard)
+        root.addSubview(findHost)  // above the page's native view
         window?.contentView = root
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        // Restore selection on first show (browser creation needs a window).
+    /// Loads the selected tab. Browser creation needs the view to be in a window,
+    /// not for the window to be key, so this must not wait for focus: when macOS
+    /// withholds activation (background launch, user busy elsewhere) the page
+    /// would otherwise never load.
+    func restoreSelection() {
         if shownTab == nil, let id = store.selectedItemID { store.select(id) }
     }
 
@@ -67,6 +80,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func show(_ tab: BKTab?) {
         guard tab !== shownTab else { tab?.activate(); return }
+        if !findHost.isHidden { closeFind() }
         if let old = shownTab {
             old.deactivate()
             old.view.removeFromSuperview()
@@ -87,6 +101,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandBar.show(over: window, editingCurrentURL: editingCurrentURL)
     }
 
+    // MARK: Find in page
+
+    func openFind() {
+        guard shownTab != nil else { return }
+        findHost.isHidden = false
+        root.needsLayout = true
+        window?.makeFirstResponder(findHost)
+        findModel.focusToken += 1
+    }
+
+    func findStep(forward: Bool) {
+        guard !findModel.text.isEmpty else { return openFind() }
+        shownTab?.find(findModel.text, forward: forward, findNext: true)
+    }
+
+    func closeFind() {
+        findHost.isHidden = true
+        shownTab?.stopFinding()
+        if let browserView = shownTab?.view { window?.makeFirstResponder(browserView) }
+    }
+
     func toggleSidebar() {
         store.state.sidebarVisible.toggle()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -102,6 +137,7 @@ final class RootView: NSView {
     var background: NSView?
     var sidebar: NSView?
     var webCard: NSView?
+    var findBar: NSView?
     var sidebarVisible = true { didSet { needsLayout = true } }
     let sidebarWidth: CGFloat = 250
     let inset: CGFloat = 8
@@ -114,9 +150,16 @@ final class RootView: NSView {
         let sw = sidebarVisible ? sidebarWidth : 0
         sidebar?.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
         sidebar?.isHidden = !sidebarVisible
-        webCard?.frame = NSRect(x: sw + inset * (sidebarVisible ? 0 : 1), y: inset,
+        // With the sidebar hidden the traffic lights float over the top-left, so
+        // the page starts below them instead of underneath.
+        let top = sidebarVisible ? inset : 34
+        webCard?.frame = NSRect(x: sw + inset * (sidebarVisible ? 0 : 1), y: top,
                                 width: bounds.width - sw - inset * (sidebarVisible ? 1 : 2),
-                                height: bounds.height - inset * 2)
+                                height: bounds.height - top - inset)
+        if let find = findBar, let card = webCard {
+            let width = min(360, card.frame.width - 16)
+            find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
+        }
     }
 }
 

@@ -13,6 +13,11 @@ struct SpaceTheme: Codable, Hashable {
     var top: RGB
     var bottom: RGB
 
+    static let names = ["Lavender", "Peach", "Mint", "Lime", "Slate"]
+
+    /// Slate before the contrast audit; saved Spaces using it are upgraded on load.
+    static let legacySlate = SpaceTheme(top: RGB(r: 0.40, g: 0.42, b: 0.50), bottom: RGB(r: 0.22, g: 0.23, b: 0.30))
+
     static let presets: [SpaceTheme] = [
         SpaceTheme(top: RGB(r: 0.55, g: 0.62, b: 0.98), bottom: RGB(r: 0.78, g: 0.58, b: 0.95)),
         SpaceTheme(top: RGB(r: 0.98, g: 0.70, b: 0.52), bottom: RGB(r: 0.96, g: 0.50, b: 0.60)),
@@ -104,6 +109,14 @@ struct BrickState: Codable {
             spaces: [personal, work],
             selectedSpaceID: personal.id
         )
+    }
+}
+
+extension BrickState {
+    mutating func migrate() {
+        for i in spaces.indices where spaces[i].theme == SpaceTheme.legacySlate {
+            spaces[i].theme = SpaceTheme.presets[4]
+        }
     }
 }
 

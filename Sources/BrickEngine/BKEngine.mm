@@ -108,10 +108,23 @@ static void BKWriteDisabledHosts() {
 }
 
 /// Browser-process CefApp: tells every child process where the engine lives.
+/// Dev builds (scripts/bundle.sh sets BrickMockKeychain in Info.plist) keep Chromium's
+/// cookie-encryption key in memory instead of the login keychain. Every rebuild gets a
+/// new ad-hoc signature, so macOS would otherwise re-ask for "Chromium Safe Storage"
+/// access each time, and Chromium's network process blocks until someone clicks Allow.
+static BOOL BKUseMockKeychain() {
+  return [NSBundle.mainBundle.infoDictionary[@"BrickMockKeychain"] boolValue];
+}
+
 class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnBeforeCommandLineProcessing(const CefString &process_type,
+                                     CefRefPtr<CefCommandLine> command_line) override {
+    if (process_type.empty() && BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
+  }
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    if (BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
     if (gAdblockDirectory)
       command_line->AppendSwitchWithValue(brick::kAdblockDirSwitch, gAdblockDirectory.UTF8String);
   }
@@ -126,21 +139,121 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 - (void)bk_browserDidClose;
 @end
 
-#pragma mark - BKClient (one per tab)
+#pragma mark - Permissions
 
-class BKClient : public CefClient,
-                 public CefDisplayHandler,
-                 public CefLifeSpanHandler,
-                 public CefLoadHandler,
-                 public CefRequestHandler,
-                 public CefResourceRequestHandler {
+static NSMutableDictionary<NSString *, NSNumber *> *gPermissionMemory;  // "origin|what" -> allow?
+
+static NSString *BKPermissionPhrase(uint32_t mask) {
+  NSMutableArray<NSString *> *parts = [NSMutableArray array];
+  if (mask & CEF_PERMISSION_TYPE_GEOLOCATION) [parts addObject:@"know your location"];
+  if (mask & CEF_PERMISSION_TYPE_NOTIFICATIONS) [parts addObject:@"show notifications"];
+  if (mask & CEF_PERMISSION_TYPE_CLIPBOARD) [parts addObject:@"see what you copy to the clipboard"];
+  if (mask & CEF_PERMISSION_TYPE_CAMERA_STREAM) [parts addObject:@"use your camera"];
+  if (mask & CEF_PERMISSION_TYPE_MIC_STREAM) [parts addObject:@"use your microphone"];
+  if (mask & CEF_PERMISSION_TYPE_MIDI_SYSEX) [parts addObject:@"use your MIDI devices"];
+  if (mask & CEF_PERMISSION_TYPE_KEYBOARD_LOCK) [parts addObject:@"take over your keyboard"];
+  if (mask & CEF_PERMISSION_TYPE_LOCAL_FONTS) [parts addObject:@"see the fonts you have installed"];
+  if (mask & CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT) [parts addObject:@"manage windows on your displays"];
+  if (mask & CEF_PERMISSION_TYPE_SENSORS) [parts addObject:@"use your motion sensors"];
+  return [parts componentsJoinedByString:@" and "];
+}
+
+/// Permission types we prompt for; the rest keep CEF's defaults.
+static const uint32_t kPromptedPermissions =
+    CEF_PERMISSION_TYPE_GEOLOCATION | CEF_PERMISSION_TYPE_NOTIFICATIONS | CEF_PERMISSION_TYPE_CLIPBOARD |
+    CEF_PERMISSION_TYPE_CAMERA_STREAM | CEF_PERMISSION_TYPE_MIC_STREAM | CEF_PERMISSION_TYPE_MIDI_SYSEX |
+    CEF_PERMISSION_TYPE_KEYBOARD_LOCK | CEF_PERMISSION_TYPE_LOCAL_FONTS |
+    CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT | CEF_PERMISSION_TYPE_SENSORS;
+
+static void BKAskPermission(CefRefPtr<CefBrowser> browser, NSString *origin, NSString *phrase,
+                            void (^decide)(BOOL allow)) {
+  NSString *key = [NSString stringWithFormat:@"%@|%@", origin, phrase];
+  if (!gPermissionMemory) gPermissionMemory = [NSMutableDictionary dictionary];
+  if (NSNumber *known = gPermissionMemory[key]) { decide(known.boolValue); return; }
+
+  NSURL *url = [NSURL URLWithString:origin];
+  NSString *site = url.host ?: origin;
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = [NSString stringWithFormat:@"“%@” wants to %@", site, phrase];
+  alert.informativeText = @"Only allow this if you trust the site.";
+  [alert addButtonWithTitle:@"Allow"];
+  [alert addButtonWithTitle:@"Block"];
+  alert.showsSuppressionButton = YES;
+  alert.suppressionButton.title = @"Remember until I quit Brick";
+
+  void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
+    BOOL allow = response == NSAlertFirstButtonReturn;
+    if (alert.suppressionButton.state == NSControlStateValueOn) gPermissionMemory[key] = @(allow);
+    decide(allow);
+  };
+  NSView *view = browser ? (__bridge NSView *)browser->GetHost()->GetWindowHandle() : nil;
+  if (view.window.isVisible) [alert beginSheetModalForWindow:view.window completionHandler:finish];
+  else finish([alert runModal]);
+}
+
+#pragma mark - JavaScript dialogs
+
+/// Native sheet for alert / confirm / prompt / beforeunload. `input` is non-nil for prompt().
+static void BKShowDialog(CefRefPtr<CefBrowser> browser, NSString *origin, NSString *message,
+                         NSString *okTitle, BOOL hasCancel, NSString *promptDefault,
+                         void (^done)(BOOL ok, NSString *text)) {
+  NSString *site = [NSURL URLWithString:origin].host ?: origin;
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = site.length ? [NSString stringWithFormat:@"%@ says", site] : @"This page says";
+  alert.informativeText = message ?: @"";
+  [alert addButtonWithTitle:okTitle];
+  if (hasCancel) [alert addButtonWithTitle:@"Cancel"];
+  NSTextField *field = nil;
+  if (promptDefault) {
+    field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+    field.stringValue = promptDefault;
+    alert.accessoryView = field;
+  }
+  void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
+    done(response == NSAlertFirstButtonReturn, field.stringValue);
+  };
+  NSView *view = browser ? (__bridge NSView *)browser->GetHost()->GetWindowHandle() : nil;
+  if (view.window.isVisible) {
+    [alert beginSheetModalForWindow:view.window completionHandler:finish];
+    if (field) [alert.window makeFirstResponder:field];
+  } else {
+    finish([alert runModal]);
+  }
+}
+
+#pragma mark - Downloads
+
+static NSString *BKUniqueDownloadPath(NSString *suggested) {
+  NSString *name = suggested.lastPathComponent;
+  while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+  if (name.length == 0) name = @"download";
+  NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+  NSString *base = name.stringByDeletingPathExtension, *ext = name.pathExtension;
+  NSString *path = [dir.path stringByAppendingPathComponent:name];
+  for (int i = 2; [NSFileManager.defaultManager fileExistsAtPath:path]; i++) {
+    NSString *candidate = ext.length ? [NSString stringWithFormat:@"%@ (%d).%@", base, i, ext]
+                                     : [NSString stringWithFormat:@"%@ (%d)", base, i];
+    path = [dir.path stringByAppendingPathComponent:candidate];
+  }
+  return path;
+}
+
+#pragma mark - BKBaseClient: handlers shared by tabs and popup windows
+
+class BKBaseClient : public CefClient,
+                     public CefRequestHandler,
+                     public CefResourceRequestHandler,
+                     public CefPermissionHandler,
+                     public CefDownloadHandler,
+                     public CefJSDialogHandler {
  public:
-  explicit BKClient(BKTab *tab) : tab_(tab) {}
-
-  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+
+  /// Main thread. Subclasses count blocked requests.
+  virtual void DidBlock(NSString *url) {}
 
   // CefRequestHandler
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -156,26 +269,131 @@ class BKClient : public CefClient,
                                    CefRefPtr<CefCallback> callback) override {
     std::string url = request->GetURL().ToString();
     std::string firstParty = request->GetFirstPartyForCookies().ToString();
-    if (firstParty.empty() && browser) firstParty = browser->GetMainFrame()->GetURL().ToString();
+    if (firstParty.empty() && browser) {
+      CefRefPtr<CefFrame> main = browser->GetMainFrame();  // can be null
+      if (main) firstParty = main->GetURL().ToString();
+    }
     if (!BKShouldBlock(url, firstParty, request->GetResourceType())) return RV_CONTINUE;
-
-    __weak BKTab *weakTab = tab_;
     NSString *blocked = BKString(url);
-    dispatch_async(dispatch_get_main_queue(), ^{
-      BKTab *tab = weakTab;
-      id<BKTabDelegate> d = tab.delegate;
-      if ([d respondsToSelector:@selector(tab:didBlockRequestToURL:)]) [d tab:tab didBlockRequestToURL:blocked];
-    });
+    CefRefPtr<BKBaseClient> self(this);
+    dispatch_async(dispatch_get_main_queue(), ^{ self->DidBlock(blocked); });
     return RV_CANCEL;
   }
 
-  // CefLoadHandler
-  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                   TransitionType transition_type) override {
-    if (!frame->IsMain()) return;
+  // CefPermissionHandler: camera / microphone
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                      const CefString &requesting_origin, uint32_t requested,
+                                      CefRefPtr<CefMediaAccessCallback> callback) override {
+    // Screen sharing needs a system picker we don't have: refuse it outright.
+    const uint32_t desktop = CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE | CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE;
+    if (requested & desktop) { callback->Cancel(); return true; }
+    uint32_t mask = 0;
+    if (requested & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) mask |= CEF_PERMISSION_TYPE_CAMERA_STREAM;
+    if (requested & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) mask |= CEF_PERMISSION_TYPE_MIC_STREAM;
+    BKAskPermission(browser, BKString(requesting_origin), BKPermissionPhrase(mask), ^(BOOL allow) {
+      if (allow) callback->Continue(requested); else callback->Cancel();
+    });
+    return true;
+  }
+
+  // CefPermissionHandler: location, notifications, clipboard, …
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+                              const CefString &requesting_origin, uint32_t requested,
+                              CefRefPtr<CefPermissionPromptCallback> callback) override {
+    if (!(requested & kPromptedPermissions)) return false;  // CEF default
+    BKAskPermission(browser, BKString(requesting_origin), BKPermissionPhrase(requested & kPromptedPermissions),
+                    ^(BOOL allow) {
+      callback->Continue(allow ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
+    });
+    return true;
+  }
+
+  // CefJSDialogHandler
+  bool OnJSDialog(CefRefPtr<CefBrowser> browser, const CefString &origin_url, JSDialogType type,
+                  const CefString &message_text, const CefString &default_prompt_text,
+                  CefRefPtr<CefJSDialogCallback> callback, bool &suppress_message) override {
+    BOOL isPrompt = type == JSDIALOGTYPE_PROMPT;
+    BKShowDialog(browser, BKString(origin_url), BKString(message_text), @"OK", type != JSDIALOGTYPE_ALERT,
+                 isPrompt ? BKString(default_prompt_text) : nil, ^(BOOL ok, NSString *text) {
+      callback->Continue(ok, text ? text.UTF8String : "");
+    });
+    return true;
+  }
+  bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser, const CefString &message_text, bool is_reload,
+                            CefRefPtr<CefJSDialogCallback> callback) override {
+    BKShowDialog(browser, @"", is_reload ? @"Reload this page? Changes you made may not be saved."
+                                          : @"Leave this page? Changes you made may not be saved.",
+                 is_reload ? @"Reload" : @"Leave", YES, nil, ^(BOOL ok, NSString *) { callback->Continue(ok, ""); });
+    return true;
+  }
+
+  // CefDownloadHandler: save to ~/Downloads without a dialog
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item,
+                        const CefString &suggested_name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    callback->Continue(BKUniqueDownloadPath(BKString(suggested_name)).UTF8String, false);
+    return true;
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    if (!item->IsComplete()) return;
+    NSString *path = BKString(item->GetFullPath());
+    // Makes the Downloads stack in the Dock bounce, like other browsers.
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
+                                                                 object:path];
+  }
+};
+
+#pragma mark - BKPopupClient (real popup windows, e.g. OAuth sign-in)
+
+class BKPopupClient : public BKBaseClient,
+                      public CefDisplayHandler,
+                      public CefLifeSpanHandler {
+ public:
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+
+  void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override {
+    NSView *view = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+    view.window.title = BKString(title);
+  }
+
+  bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
+                     const CefString &target_url, const CefString &target_frame_name,
+                     WindowOpenDisposition target_disposition, bool user_gesture,
+                     const CefPopupFeatures &popupFeatures, CefWindowInfo &windowInfo,
+                     CefRefPtr<CefClient> &client, CefBrowserSettings &settings,
+                     CefRefPtr<CefDictionaryValue> &extra_info,
+                     bool *no_javascript_access) override {
+    return true;  // no popups from popups
+  }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    gBrowsers[browser->GetIdentifier()] = browser;
+  }
+  // DoClose keeps CEF's default (false): the popup owns its NSWindow, so CEF closes it.
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override { BKBrowserClosed(browser->GetIdentifier()); }
+
+ private:
+  IMPLEMENT_REFCOUNTING(BKPopupClient);
+};
+
+#pragma mark - BKClient (one per tab)
+
+class BKClient : public BKBaseClient,
+                 public CefDisplayHandler,
+                 public CefLifeSpanHandler,
+                 public CefLoadHandler {
+ public:
+  explicit BKClient(BKTab *tab) : tab_(tab) {}
+
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+  void DidBlock(NSString *url) override {
     BKTab *tab = tab_;
     id<BKTabDelegate> d = tab.delegate;
-    if ([d respondsToSelector:@selector(tabDidStartNavigation:)]) [d tabDidStartNavigation:tab];
+    if ([d respondsToSelector:@selector(tab:didBlockRequestToURL:)]) [d tab:tab didBlockRequestToURL:url];
   }
 
   // CefDisplayHandler
@@ -202,6 +420,13 @@ class BKClient : public CefClient,
     BKTab *tab = tab_;
     [tab.delegate tab:tab didChangeLoading:isLoading canGoBack:canGoBack canGoForward:canGoForward];
   }
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                   TransitionType transition_type) override {
+    if (!frame->IsMain()) return;
+    BKTab *tab = tab_;
+    id<BKTabDelegate> d = tab.delegate;
+    if ([d respondsToSelector:@selector(tabDidStartNavigation:)]) [d tabDidStartNavigation:tab];
+  }
 
   // CefLifeSpanHandler
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
@@ -211,11 +436,22 @@ class BKClient : public CefClient,
                      CefRefPtr<CefClient> &client, CefBrowserSettings &settings,
                      CefRefPtr<CefDictionaryValue> &extra_info,
                      bool *no_javascript_access) override {
-    // Brick owns tab placement: every popup becomes a sidebar tab.
+    // Popup blocker: pages can't open windows or tabs without a user gesture.
+    if (!user_gesture) return true;
+
+    // window.open(url, name, "width=…"): a real popup window, so window.opener
+    // keeps working (OAuth / "Sign in with …" flows depend on it).
+    if (target_disposition == CEF_WOD_NEW_POPUP) {
+      client = new BKPopupClient();
+      return false;
+    }
+
+    // Everything else (target=_blank, cmd-click, window.open without features)
+    // becomes a sidebar tab; Brick owns tab placement.
     BOOL foreground = target_disposition != CEF_WOD_NEW_BACKGROUND_TAB;
     BKTab *tab = tab_;
     [tab.delegate tab:tab requestsNewTabWithURL:BKString(target_url) foreground:foreground];
-    return true;  // cancel CEF's own popup window
+    return true;
   }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
@@ -356,7 +592,9 @@ class BKClient : public CefClient,
 
 - (void)loadURL:(NSString *)url {
   _pendingURL = [url copy];
-  if (_browser) _browser->GetMainFrame()->LoadURL(url.UTF8String);
+  if (!_browser) return;
+  CefRefPtr<CefFrame> main = _browser->GetMainFrame();  // null while the browser is being torn down
+  if (main) main->LoadURL(url.UTF8String);
 }
 
 - (void)goBack { if (_browser) _browser->GoBack(); }
@@ -373,8 +611,10 @@ class BKClient : public CefClient,
   _browser->GetHost()->ShowDevTools(info, nullptr, settings, CefPoint());
 }
 
-- (void)find:(NSString *)text forward:(BOOL)forward {
-  if (_browser && text.length) _browser->GetHost()->Find(text.UTF8String, forward, false, true);
+- (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext {
+  if (!_browser) return;
+  if (text.length == 0) { _browser->GetHost()->StopFinding(true); return; }
+  _browser->GetHost()->Find(text.UTF8String, forward, false, findNext);
 }
 - (void)stopFinding { if (_browser) _browser->GetHost()->StopFinding(true); }
 
