@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import BrickEngine
 import Combine
@@ -136,10 +137,21 @@ final class BrowserStore: NSObject, ObservableObject {
         onShowTab?(id.flatMap(tabFor))
     }
 
+    /// +1 when the last switch moved to a later space, -1 to an earlier one. The sidebar
+    /// slides its content that way.
+    @Published private(set) var spaceDirection = 1
+
     func selectSpace(at index: Int) {
-        guard state.spaces.indices.contains(index) else { return }
-        state.selectedSpaceID = state.spaces[index].id
-        onShowTab?(selectedItemID.flatMap(tabFor))
+        guard state.spaces.indices.contains(index), index != spaceIndex else { return }
+        // Publish the direction first and change the space on the next turn: SwiftUI plays a
+        // removed view's transition as it was last rendered, so the direction must already be
+        // in the old content when it leaves.
+        spaceDirection = index > spaceIndex ? 1 : -1
+        let id = state.spaces[index].id
+        DispatchQueue.main.async { [self] in
+            withAnimation(.easeInOut(duration: 0.3)) { state.selectedSpaceID = id }
+            onShowTab?(selectedItemID.flatMap(tabFor))
+        }
     }
 
     func selectAdjacentTab(_ delta: Int) {

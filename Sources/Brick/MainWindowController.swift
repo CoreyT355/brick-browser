@@ -37,8 +37,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func buildViews() {
         root.background = NSHostingView(rootView: ThemeBackground(store: store))
-        root.sidebar = NSHostingView(rootView: SidebarView(store: store) { [weak self] editing in
+        // Line the toolbar and the sidebar toggle up with the real traffic lights.
+        let lights = trafficLightGeometry()
+        let toggleSize: CGFloat = 28
+        let toggleX = lights.maxX + 6
+        root.chromeCenterY = lights.centerY
+        root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: toggleSize, height: toggleSize)
+        root.sidebar = NSHostingView(rootView: SidebarView(
+            store: store,
+            chromeHeight: lights.centerY * 2,
+            chromeLeadingInset: toggleX + toggleSize + 4
+        ) { [weak self] editing in
             self?.openCommandBar(editingCurrentURL: editing)
+        })
+        root.sidebarToggle = NSHostingView(rootView: SidebarToggleButton(store: store) { [weak self] in
+            self?.toggleSidebar()
         })
         webCard.wantsLayer = true
         webCard.layer?.cornerRadius = 10
@@ -67,6 +80,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(root.sidebar!)
         root.addSubview(webCard)
         root.addSubview(findHost)  // above the page's native view
+        root.addSubview(root.sidebarToggle!)  // stays visible, beside the traffic lights, when the sidebar is collapsed
         window?.contentView = root
     }
 
@@ -122,6 +136,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         findHost.isHidden = true
         shownTab?.stopFinding()
         if let browserView = shownTab?.view { window?.makeFirstResponder(browserView) }
+    }
+
+    /// Where the window's traffic lights are: distance of their centre from the top of the window,
+    /// and the right edge of the last one. Falls back to the standard metrics.
+    private func trafficLightGeometry() -> (centerY: CGFloat, maxX: CGFloat) {
+        guard let window, let zoom = window.standardWindowButton(.zoomButton) else { return (14, 70) }
+        let frame = zoom.convert(zoom.bounds, to: nil)
+        guard frame.height > 0 else { return (14, 70) }
+        return (window.frame.height - frame.midY, frame.maxX)
     }
 
     // MARK: Trackpad gestures
@@ -184,6 +207,9 @@ final class RootView: NSView {
     var sidebar: NSView?
     var webCard: NSView?
     var findBar: NSView?
+    var sidebarToggle: NSView?
+    var toggleFrame = NSRect(x: 78, y: 0, width: 28, height: 28)
+    var chromeCenterY: CGFloat = 14
     var sidebarVisible = true { didSet { needsLayout = true } }
     let sidebarWidth: CGFloat = 250
     let inset: CGFloat = 8
@@ -196,6 +222,7 @@ final class RootView: NSView {
         let sw = sidebarVisible ? sidebarWidth : 0
         sidebar?.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
         sidebar?.isHidden = !sidebarVisible
+        sidebarToggle?.frame = toggleFrame
         // With the sidebar hidden the traffic lights float over the top-left, so
         // the page starts below them instead of underneath.
         let top = sidebarVisible ? inset : 34

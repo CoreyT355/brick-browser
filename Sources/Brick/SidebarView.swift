@@ -2,6 +2,10 @@ import SwiftUI
 
 struct SidebarView: View {
     @ObservedObject var store: BrowserStore
+    /// Height of the row that holds the window's traffic lights, and how far in the
+    /// navigation buttons start (past the lights and the sidebar toggle).
+    var chromeHeight: CGFloat = 28
+    var chromeLeadingInset: CGFloat = 112
     var openCommandBar: (_ editingCurrentURL: Bool) -> Void
 
     @State private var renaming: RenameTarget?
@@ -21,13 +25,42 @@ struct SidebarView: View {
             .environment(\.sidebarPalette, palette)
             .environment(\.colorScheme, palette.colorScheme)
             .foregroundStyle(palette.primary)
+            .ignoresSafeArea(.container, edges: .top)  // the toolbar row sits at the very top, beside the traffic lights
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
-            urlPill
-            favorites
+            urlPill.padding(.horizontal, 10)
+            favorites.padding(.horizontal, 10)
+            // Only the per-space part slides when the space changes.
+            ZStack {
+                spaceContent.id(space.id).transition(slide)
+            }
+            .clipped()
+            footer.padding(.horizontal, 10)
+        }
+        .padding(.top, 0)
+        .padding(.bottom, 10)
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Save") { commitRename() }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+    }
+
+    // MARK: Sections
+
+    /// New content enters from the side the user is moving toward; the old content leaves the other way.
+    private var slide: AnyTransition {
+        let forward = store.spaceDirection > 0
+        return .asymmetric(
+            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
+    }
+
+    private var spaceContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
             spaceHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -49,19 +82,9 @@ struct SidebarView: View {
                         }
                 }
             }
-            footer
         }
         .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $renameText)
-            Button("Save") { commitRename() }
-            Button("Cancel", role: .cancel) { renaming = nil }
-        }
     }
-
-    // MARK: Sections
 
     private var toolbar: some View {
         let live = store.selectedItemID.flatMap { store.live[$0] }
@@ -73,8 +96,9 @@ struct SidebarView: View {
                 if live?.isLoading == true { store.selectedTab?.stopLoading() } else { store.selectedTab?.reload() }
             }
         }
-        .frame(height: 22)
-        .padding(.leading, 70)  // traffic lights
+        .padding(.leading, chromeLeadingInset)  // past the traffic lights and the sidebar toggle
+        .padding(.trailing, 10)
+        .frame(height: chromeHeight)  // same row as the traffic lights, so the buttons line up with them
     }
 
     private var urlPill: some View {
@@ -498,5 +522,19 @@ struct ThemeBackground: View {
         LinearGradient(colors: [theme.top.color, theme.bottom.color], startPoint: .top, endPoint: .bottom)
             .animation(.easeInOut(duration: 0.35), value: theme)
             .ignoresSafeArea()
+    }
+}
+
+/// Collapses or expands the sidebar. Lives beside the traffic lights, outside the sidebar itself,
+/// so it is still there when the sidebar is hidden.
+struct SidebarToggleButton: View {
+    @ObservedObject var store: BrowserStore
+    let action: () -> Void
+
+    var body: some View {
+        IconButton("sidebar.left", action: action)
+            .help("Toggle Sidebar  ⌘S")
+            .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
+            .frame(width: 28, height: 28)
     }
 }
