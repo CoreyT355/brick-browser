@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
+        _ = DownloadStore.shared
         _ = BoostStore.shared  // pushes enabled boosts to the renderers
         makeMainWindow(primary: true)
         NSApp.activate(ignoringOtherApps: true)
@@ -131,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let site = registrableDomain(of: host)
                 BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
             },
+            action("Open Library", "books.vertical", "⌘⇧L") { [self] in openLibrary(nil) },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
         ]
@@ -220,6 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
         if alert.runModal() == .alertFirstButtonReturn { HistoryStore.shared.clear() }
+    }
+    @objc func openLibrary(_ sender: Any?) { showLibrary(.downloads) }
+    func showLibrary(_ section: LibrarySection) {
+        LibraryWindowController.show(store: store, section: section) { [weak self] in self?.session }
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
     @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
@@ -333,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        windowMenu.addItem(item("Library", #selector(openLibrary), "l", [.command, .shift], target: self))
         let windowItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
         windowItem.submenu = windowMenu
         menu.addItem(windowItem)

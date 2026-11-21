@@ -139,4 +139,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)close;
 @end
 
+/// Posted on the main thread whenever a download starts, progresses, completes or is canceled.
+/// userInfo: identifier, url, fullPath, suggestedFileName, receivedBytes, totalBytes, percent,
+/// isComplete, isCanceled, isInProgress, startTime (seconds since 1970), isPrivate.
+extern NSNotificationName const BKDownloadDidUpdateNotification;
+
+@interface BKDownloads : NSObject
+/// Cancels an in-progress download.
++ (void)cancelDownloadWithIdentifier:(uint32_t)identifier;
+@end
+
 NS_ASSUME_NONNULL_END

@@ -14,7 +14,6 @@ struct SidebarView: View {
     @State private var renaming: RenameTarget?
     @State private var editingSpaceID: UUID?
     @State private var renameText = ""
-    @State private var showArchive = false
     @State private var hoveringHeader = false
 
     enum RenameTarget: Identifiable {
@@ -236,8 +235,7 @@ struct SidebarView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            IconButton("archivebox") { showArchive.toggle() }
-                .popover(isPresented: $showArchive) { ArchiveView(store: store, session: session) }
+            IconButton("archivebox") { (NSApp.delegate as? AppDelegate)?.showLibrary(.archive) }
             Spacer()
             ForEach(store.isPrivate ? [] : Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
                 let active = s.id == space.id
@@ -723,32 +721,6 @@ struct Collapsible<Content: View>: View {
             .opacity(isExpanded ? 1 : 0)
             .allowsHitTesting(isExpanded)
             .accessibilityHidden(!isExpanded)
-    }
-}
-
-struct ArchiveView: View {
-    @ObservedObject var store: BrowserStore
-    @ObservedObject var session: WindowSession
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text("Archived Tabs").font(.headline)
-            if store.state.archive.isEmpty {
-                Text("Tabs from Today are archived after 12 hours.")
-                    .foregroundStyle(.softLabel).font(.caption)
-            }
-            List(store.state.archive.prefix(100)) { tab in
-                Button { session.restore(tab) } label: {
-                    VStack(alignment: .leading) {
-                        Text(tab.title).lineLimit(1)
-                        Text(tab.url.displayHost).font(.caption).foregroundStyle(.softLabel)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .frame(width: 320, height: 360)
-        }
-        .padding()
     }
 }
 

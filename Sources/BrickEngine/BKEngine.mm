@@ -300,6 +300,11 @@ static void BKShowDialog(CefRefPtr<CefBrowser> browser, NSString *origin, NSStri
 
 #pragma mark - Downloads
 
+NSNotificationName const BKDownloadDidUpdateNotification = @"BKDownloadDidUpdateNotification";
+
+static std::mutex gDownloadLock;
+static std::map<uint32_t, CefRefPtr<CefDownloadItemCallback>> gDownloadCallbacks;
+
 static NSString *BKUniqueDownloadPath(NSString *suggested) {
   NSString *name = suggested.lastPathComponent;
   while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
@@ -447,6 +452,31 @@ class BKBaseClient : public CefClient,
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item,
                          CefRefPtr<CefDownloadItemCallback> callback) override {
+    uint32_t identifier = item->GetId();
+    {
+      std::lock_guard<std::mutex> lock(gDownloadLock);
+      if (item->IsInProgress()) gDownloadCallbacks[identifier] = callback;
+      else gDownloadCallbacks.erase(identifier);
+    }
+    CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
+    BOOL isPrivate = context && !context->IsGlobal() && context->GetCachePath().empty();
+    NSDictionary *info = @{
+      @"identifier": @(identifier),
+      @"url": BKString(item->GetURL()),
+      @"fullPath": BKString(item->GetFullPath()),
+      @"suggestedFileName": BKString(item->GetSuggestedFileName()),
+      @"receivedBytes": @(item->GetReceivedBytes()),
+      @"totalBytes": @(item->GetTotalBytes()),
+      @"percent": @(item->GetPercentComplete()),
+      @"isComplete": @(item->IsComplete()),
+      @"isCanceled": @(item->IsCanceled()),
+      @"isInProgress": @(item->IsInProgress()),
+      @"startTime": @(item->GetStartTime().val / 1e6 - 11644473600.0),
+      @"isPrivate": @(isPrivate),
+    };
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSNotificationCenter.defaultCenter postNotificationName:BKDownloadDidUpdateNotification object:nil userInfo:info];
+    });
     if (!item->IsComplete()) return;
     NSString *path = BKString(item->GetFullPath());
     // Makes the Downloads stack in the Dock bounce, like other browsers.
@@ -1055,5 +1085,19 @@ static void BKInstallEngine(brick::ubo::Engine *engine, const std::string &bundl
     gBoostsJSON = json.length ? json.UTF8String : "[]";
   }
   BKBroadcastBlockerState(false);
+}
+@end
+
+#pragma mark - BKDownloads
+
+@implementation BKDownloads
++ (void)cancelDownloadWithIdentifier:(uint32_t)identifier {
+  CefRefPtr<CefDownloadItemCallback> callback;
+  {
+    std::lock_guard<std::mutex> lock(gDownloadLock);
+    auto it = gDownloadCallbacks.find(identifier);
+    if (it != gDownloadCallbacks.end()) callback = it->second;
+  }
+  if (callback) callback->Cancel();
 }
 @end
