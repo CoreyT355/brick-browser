@@ -131,6 +131,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// with userGesture). Fire and forget.
 - (void)evaluateWithUserGesture:(NSString *)expression;
 @property (nonatomic, readonly) BOOL isAudioMuted;
+/// Screenshot of the page via DevTools. `cssRect` is in CSS pixels from the viewport's top-left (a zero-size
+/// rect captures the visible viewport); `fullPage` ignores it and captures the whole document. The completion
+/// runs exactly once on the main thread: nil on error or after 10 s.
+- (void)captureRegion:(CGRect)cssRect fullPage:(BOOL)fullPage completion:(void (^)(NSImage *_Nullable image))completion;
 - (void)showDevTools;
 /// `findNext` NO starts a new search (typing); YES steps to the next/previous match.
 - (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext;

@@ -18,6 +18,8 @@
 #include "include/cef_browser.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_client.h"
+#include "include/cef_devtools_message_observer.h"
+#include "include/cef_parser.h"
 #include "include/cef_task.h"
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
@@ -807,9 +809,43 @@ static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
 
 @end
 
+#pragma mark - DevTools results (capture)
+
+/// Routes DevTools method results back to the block that asked, by message id.
+class BKDevToolsResults : public CefDevToolsMessageObserver {
+ public:
+  using Handler = void (^)(bool success, CefRefPtr<CefDictionaryValue> result);
+  void Expect(int id, Handler handler) { handlers_[id] = handler; }
+  /// Removes and returns a pending handler (nil when it already ran or timed out).
+  Handler Take(int id) {
+    auto it = handlers_.find(id);
+    if (it == handlers_.end()) return nil;
+    Handler h = it->second;
+    handlers_.erase(it);
+    return h;
+  }
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser, int message_id, bool success,
+                              const void *result, size_t result_size) override {
+    Handler h = Take(message_id);
+    if (!h) return;
+    CefRefPtr<CefDictionaryValue> dict;
+    if (result && result_size) {
+      CefRefPtr<CefValue> value = CefParseJSON(result, result_size, JSON_PARSER_RFC);
+      if (value && value->GetType() == VTYPE_DICTIONARY) dict = value->GetDictionary();
+    }
+    h(success, dict);
+  }
+ private:
+  std::map<int, Handler> handlers_;
+  IMPLEMENT_REFCOUNTING(BKDevToolsResults);
+};
+
 #pragma mark - BKTab
 
 @implementation BKTab {
+  CefRefPtr<BKDevToolsResults> _results;
+  CefRefPtr<CefRegistration> _resultsRegistration;
+  int _nextMessageId;
   CefRefPtr<BKClient> _client;
   CefRefPtr<CefBrowser> _browser;
   NSView *_view;
@@ -918,6 +954,61 @@ static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
   params->SetBool("awaitPromise", false);
   params->SetBool("returnByValue", false);
   _browser->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
+}
+
+/// Sends a DevTools method and calls `handler` with its result (once; nil-dict on failure).
+- (void)sendDevTools:(const char *)method params:(CefRefPtr<CefDictionaryValue>)params
+             handler:(BKDevToolsResults::Handler)handler {
+  if (!_results) {
+    _results = new BKDevToolsResults();
+    _resultsRegistration = _browser->GetHost()->AddDevToolsMessageObserver(_results);
+  }
+  int messageId = ++_nextMessageId;
+  _results->Expect(messageId, handler);
+  _browser->GetHost()->ExecuteDevToolsMethod(messageId, method, params);
+}
+
+- (void)captureRegion:(CGRect)cssRect fullPage:(BOOL)fullPage completion:(void (^)(NSImage *_Nullable))completion {
+  if (!_browser) { dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); }); return; }
+  __block BOOL finished = NO;
+  void (^finish)(NSImage *) = ^(NSImage *image) {
+    if (finished) return;
+    finished = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(image); });
+  };
+  // Timeout: nothing answered in 10 s.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ finish(nil); });
+
+  auto shoot = ^(CefRefPtr<CefDictionaryValue> clip, bool beyondViewport) {
+    CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+    params->SetString("format", "png");
+    if (clip) params->SetDictionary("clip", clip);
+    if (beyondViewport) params->SetBool("captureBeyondViewport", true);
+    [self sendDevTools:"Page.captureScreenshot" params:params handler:^(bool ok, CefRefPtr<CefDictionaryValue> result) {
+      if (!ok || !result || !result->HasKey("data")) { finish(nil); return; }
+      NSData *encoded = [[NSData alloc] initWithBase64EncodedString:BKString(result->GetString("data")) options:0];
+      finish(encoded ? [[NSImage alloc] initWithData:encoded] : nil);
+    }];
+  };
+  auto clipFor = ^CefRefPtr<CefDictionaryValue>(double x, double y, double w, double h) {
+    CefRefPtr<CefDictionaryValue> clip = CefDictionaryValue::Create();
+    clip->SetDouble("x", x); clip->SetDouble("y", y);
+    clip->SetDouble("width", w); clip->SetDouble("height", h);
+    clip->SetDouble("scale", 1);
+    return clip;
+  };
+
+  if (fullPage) {
+    [self sendDevTools:"Page.getLayoutMetrics" params:nullptr handler:^(bool ok, CefRefPtr<CefDictionaryValue> result) {
+      CefRefPtr<CefDictionaryValue> size = (ok && result) ? result->GetDictionary("cssContentSize") : nullptr;
+      if (!size) { finish(nil); return; }
+      shoot(clipFor(0, 0, size->GetDouble("width"), size->GetDouble("height")), true);
+    }];
+  } else if (cssRect.size.width > 0 && cssRect.size.height > 0) {
+    shoot(clipFor(cssRect.origin.x, cssRect.origin.y, cssRect.size.width, cssRect.size.height), false);
+  } else {
+    shoot(nullptr, false);
+  }
 }
 
 - (void)showDevTools {

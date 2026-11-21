@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let site = registrableDomain(of: host)
                 BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
             },
+            action("Capture", "camera.viewfinder", "⌘⇧2") { [self] in capture(nil) },
             action("Open Library", "books.vertical", "⌘⇧L") { [self] in openLibrary(nil) },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
@@ -175,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newSpace(_ sender: Any?) { session?.newSpace() }
     @objc func newFolder(_ sender: Any?) { session?.newFolder() }
     @objc func toggleSidebar(_ sender: Any?) { main?.toggleSidebar() }
+    @objc func capture(_ sender: Any?) { main?.startCapture() }
     @objc func find(_ sender: Any?) { main?.openFind() }
     @objc func findNext(_ sender: Any?) { main?.findStep(forward: true) }
     @objc func findPrevious(_ sender: Any?) { main?.findStep(forward: false) }
@@ -285,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Tab", #selector(newTab), "t", target: self),
             item("Open Location…", #selector(openLocation), "l", target: self),
             item("New Private Window", #selector(newPrivateWindow), "n", [.command, .shift], target: self),
+            item("Capture", #selector(capture), "2", [.command, .shift], target: self),
             item("New Space", #selector(newSpace), "n", [.control, .command], target: self),
             item("New Folder", #selector(newFolder), "", target: self),
             .separator(),

@@ -435,6 +435,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandBar.show(over: window, editingCurrentURL: editingCurrentURL)
     }
 
+    // MARK: Capture
+
+    private var captureOverlay: CaptureOverlayView?
+
+    /// ⌘⇧2: dim the focused pane and let the user drag a region (or capture it all).
+    func startCapture() {
+        guard let tab = shownTab, captureOverlay == nil else { return }
+        let overlay = CaptureOverlayView(frame: tab.view.frame)
+        overlay.autoresizingMask = []
+        overlay.onFinish = { [weak self, weak tab, weak overlay] rect, fullPage in
+            guard let self, let overlay else { return }
+            overlay.removeFromSuperview()
+            self.captureOverlay = nil
+            guard let tab, rect != nil || fullPage else { return }
+            let css = rect.map {
+                cssRect(fromViewRect: $0, viewHeight: overlay.bounds.height, viewIsFlipped: overlay.isFlipped, zoomLevel: tab.zoomLevel())
+            } ?? .zero
+            tab.captureRegion(css, fullPage: fullPage) { [weak self] image in
+                guard let self, let image, CaptureStore.save(image) != nil else { NSSound.beep(); return }
+                CaptureToast.show(in: self.webCard) { (NSApp.delegate as? AppDelegate)?.showLibrary(.captures) }
+            }
+        }
+        webCard.addSubview(overlay, positioned: .above, relativeTo: nil)
+        captureOverlay = overlay
+        window?.makeFirstResponder(overlay)
+    }
+
     // MARK: Find in page
 
     func openFind() {

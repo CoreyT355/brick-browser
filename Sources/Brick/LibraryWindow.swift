@@ -178,8 +178,52 @@ struct ArchiveList: View {
 
 struct CapturesList: View {
     let query: String
+    @State private var files: [URL] = []
 
     var body: some View {
-        Text("No captures yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        let shown = files.filter { matches(query, $0.lastPathComponent) }
+        Group {
+            if shown.isEmpty {
+                Text("No captures yet. Press ⌘⇧2 on a page.").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
+                        ForEach(shown, id: \.self) { url in
+                            VStack(spacing: 4) {
+                                if let image = NSImage(contentsOf: url) {
+                                    Image(nsImage: image).resizable().scaledToFit().frame(height: 110)
+                                }
+                                Text(url.deletingPathExtension().lastPathComponent).font(.caption).lineLimit(1)
+                                HStack {
+                                    Button("Copy") {
+                                        if let image = NSImage(contentsOf: url) {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.writeObjects([image])
+                                        }
+                                    }
+                                    Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                                    Button { try? FileManager.default.trashItem(at: url, resultingItemURL: nil); reload() } label: { Image(systemName: "trash") }
+                                }
+                                .buttonStyle(.borderless).font(.caption)
+                            }
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .onAppear(perform: reload)
+    }
+
+    private func reload() {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: CaptureStore.folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        files = urls.filter { $0.pathExtension == "png" }.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+            return a > b
+        }
     }
 }
