@@ -64,10 +64,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         ) { [weak self] editing in
             self?.openCommandBar(editingCurrentURL: editing)
         })
-        root.sidebarToggle = NSHostingView(rootView: SidebarToggleButton(store: store) { [weak self] in
+        let toggleHost = NSHostingView(rootView: SidebarToggleButton(store: store) { [weak self] in
             self?.toggleSidebar()
         })
-        root.sidebarToggle?.setValue([], forKey: "safeAreaRegions")  // belt-and-braces; zero inset
+        toggleHost.safeAreaRegions = []
+        root.sidebarToggle = toggleHost
         webCard.wantsLayer = true
         webCard.layer?.cornerRadius = 10
         webCard.layer?.cornerCurve = .continuous
