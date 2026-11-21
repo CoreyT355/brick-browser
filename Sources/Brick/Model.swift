@@ -60,11 +60,26 @@ struct SplitData: Codable, Hashable {
     var focusedChild: SidebarItem? { children.indices.contains(focusedIndex) ? children[focusedIndex] : children.first }
 }
 
+/// A rich-text note; its content lives in Notes/<id>.rtfd.
+struct NoteData: Codable, Hashable {
+    var id = UUID()
+    /// True once the user renamed the note in the sidebar: the title stops following the first line.
+    var fixedTitle = false
+
+    init(id: UUID = UUID(), fixedTitle: Bool = false) { self.id = id; self.fixedTitle = fixedTitle }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        fixedTitle = try c.decodeIfPresent(Bool.self, forKey: .fixedTitle) ?? false
+    }
+}
+
 struct SidebarItem: Codable, Identifiable, Hashable {
     enum Kind: Codable, Hashable {
         case tab(TabData)
         case folder(FolderData)
         case split(SplitData)
+        case note(NoteData)
     }
 
     var id = UUID()
@@ -84,6 +99,10 @@ struct SidebarItem: Codable, Identifiable, Hashable {
         if case .tab(let data) = kind { return data }
         return nil
     }
+    var noteData: NoteData? {
+        if case .note(let n) = kind { return n }
+        return nil
+    }
     var isFolder: Bool { if case .folder = kind { return true }; return false }
     var splitData: SplitData? {
         if case .split(let s) = kind { return s }
@@ -93,7 +112,7 @@ struct SidebarItem: Codable, Identifiable, Hashable {
     /// Children of a folder or split (empty for a tab).
     var childItems: [SidebarItem] {
         switch kind {
-        case .tab: []
+        case .tab, .note: []
         case .folder(let f): f.children
         case .split(let s): s.children
         }
@@ -102,7 +121,7 @@ struct SidebarItem: Codable, Identifiable, Hashable {
     /// Replaces a folder's or split's children (no-op for a tab).
     mutating func setChildItems(_ children: [SidebarItem]) {
         switch kind {
-        case .tab: break
+        case .tab, .note: break
         case .folder(var f): f.children = children; kind = .folder(f)
         case .split(var s): s.children = children; kind = .split(s)
         }
@@ -257,6 +276,7 @@ extension Array where Element == SidebarItem {
         flatMap { item -> [SidebarItem] in
             switch item.kind {
             case .tab: return [item]
+            case .note: return []
             case .folder(let f): return f.children.allTabs
             case .split(let s): return s.children.allTabs
             }

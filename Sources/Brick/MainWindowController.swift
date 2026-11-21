@@ -66,6 +66,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installEdgeReveal()
         root.panelTheme = session.currentSpace.theme
         session.onShowTabs = { [weak self] tabs, focused in self?.show(tabs, focused: focused) }
+        session.onShowNote = { [weak self] note in self?.showNote(note) }
         paneOverlay.frame = webCard.bounds
         paneOverlay.onDrop = { [weak self] id, index in
             guard let self, let row = self.session.selectedRowID else { return }
@@ -92,6 +93,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        flushNote()
         if store.activeSession === session { store.activeSession = store.sessions.first { $0 !== session } }
         onClose?(self)
     }
@@ -435,6 +437,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandBar.show(over: window, editingCurrentURL: editingCurrentURL)
     }
 
+    // MARK: Notes
+
+    private var noteEditor: NoteEditorView?
+
+    /// Shows a note's editor in the card (nil removes it). Saves the note being left.
+    private func showNote(_ note: SidebarItem?) {
+        if let current = noteEditor, current.noteID == note?.noteData?.id { return }
+        if let old = noteEditor {
+            old.tearDown(save: store.state.spaces.contains { ($0.pinned + $0.today).flattenedRows.contains { $0.noteData?.id == old.noteID } }
+                         || store.state.favorites.flattenedRows.contains { $0.noteData?.id == old.noteID })
+            noteEditor = nil
+        }
+        guard let note, let data = note.noteData else {
+            emptyState.isHidden = !shownPanes.isEmpty
+            return
+        }
+        if !findHost.isHidden { closeFind() }
+        emptyState.isHidden = true
+        let editor = NoteEditorView(noteID: data.id, frame: webCard.bounds)
+        editor.onTextChange = { [weak self] text in self?.store.noteTextChanged(note.id, text: text) }
+        editor.onOpenLink = { [weak self] url in self?.session.openTab(url.absoluteString) }
+        webCard.addSubview(editor, positioned: .above, relativeTo: nil)
+        noteEditor = editor
+        editor.focus()
+    }
+
+    /// Saves the open note (quit, window close).
+    func flushNote() { noteEditor?.saveNow() }
+
     // MARK: Capture
 
     private var captureOverlay: CaptureOverlayView?
@@ -465,6 +496,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Find in page
 
     func openFind() {
+        if let note = noteEditor { note.focus(); note.find(.showFindInterface); return }
         guard shownTab != nil else { return }
         findHost.isHidden = false
         root.needsLayout = true
@@ -473,6 +505,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func findStep(forward: Bool) {
+        if let note = noteEditor { note.find(forward ? .nextMatch : .previousMatch); return }
         guard !findModel.text.isEmpty else { return openFind() }
         shownTab?.find(findModel.text, forward: forward, findNext: true)
     }

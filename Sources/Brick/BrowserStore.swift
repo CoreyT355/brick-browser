@@ -436,9 +436,38 @@ final class BrowserStore: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Notes
+
+    /// A new empty note at the top of Today in `spaceID`.
+    @discardableResult
+    func newNote(in spaceID: UUID) -> SidebarItem {
+        let item = SidebarItem(title: "Untitled Note", kind: .note(NoteData()))
+        let index = state.spaces.firstIndex { $0.id == spaceID } ?? 0
+        state.spaces[index].today.insert(item, at: 0)
+        return item
+    }
+
+    /// The sidebar title follows the note's first line unless the user renamed it.
+    func noteTextChanged(_ id: UUID, text: String) {
+        guard let note = item(id)?.noteData, !note.fixedTitle else { return }
+        let title = noteTitle(from: text)
+        if item(id)?.title != title { mutateItem(id) { $0.title = title } }
+    }
+
+    /// Deletes a note item and moves its file to the Trash.
+    func deleteNote(_ id: UUID) {
+        guard let note = item(id)?.noteData else { return }
+        let neighbor = neighborForClose(of: id)
+        _ = removeItem(id)
+        NoteFiles.trash(note.id)
+        repairSelections(id, replacement: neighbor)
+    }
+
     /// ⌘W (WindowSession.closeSelected). Today tabs are archived; pinned/favorites are unloaded and reset.
     func close(_ id: UUID) {
         guard let loc = location(of: id) else { return }
+        // Notes are never closed away (that would lose them); they leave via Delete Note.
+        if item(id)?.noteData != nil { repairSelections(id, replacement: neighborForClose(of: id)); return }
         if let split = item(id)?.splitData {  // closing a split closes its tabs
             for child in split.children { close(child.id) }
             return
@@ -570,7 +599,10 @@ final class BrowserStore: NSObject, ObservableObject {
     }
 
     func rename(_ id: UUID, to title: String) {
-        mutateItem(id) { $0.title = title }
+        mutateItem(id) { item in
+            item.title = title
+            if case .note(var n) = item.kind { n.fixedTitle = true; item.kind = .note(n) }
+        }
     }
 
     /// Drag-and-drop: move an item into a container (optionally into a folder).
