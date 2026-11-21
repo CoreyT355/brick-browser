@@ -62,11 +62,38 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion;
 @end
 
+/// An isolated browsing profile: its own cookies, storage, cache and remembered permissions.
+/// Backed by a CEF request context.
+@interface BKProfile : NSObject
+/// Today's behaviour: the global request context.
++ (BKProfile *)defaultProfile;
+/// Persistent; data lives under <cache root>/Profiles/<identifier>. The same identifier returns the same
+/// instance for the whole run.
++ (BKProfile *)profileWithIdentifier:(NSString *)identifier;
+/// A new in-memory profile on every call; nothing reaches disk.
++ (BKProfile *)ephemeralProfile;
+/// Removes a persistent profile's folder. Ignored (and logged) while a live browser still uses it.
++ (void)deleteProfileDataWithIdentifier:(NSString *)identifier;
+
+/// "default", the given identifier, or "ephemeral-<uuid>".
+@property (nonatomic, readonly, copy) NSString *identifier;
+@property (nonatomic, readonly) BOOL isEphemeral;
+
+/// Clears this profile's cookies, HTTP cache and certificate exceptions (CEF has no call for
+/// localStorage / IndexedDB; deleting a persistent profile's folder removes those). Completion runs on the main thread.
+- (void)clearAllDataWithCompletion:(void (^)(void))completion;
+
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 /// One web page. The CEF browser is created lazily the first time the tab is
 /// attached to a window, so restored/unloaded tabs cost nothing.
 @interface BKTab : NSObject
-- (instancetype)initWithURL:(NSString *)url delegate:(nullable id<BKTabDelegate>)delegate NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithURL:(NSString *)url profile:(BKProfile *)profile delegate:(nullable id<BKTabDelegate>)delegate NS_DESIGNATED_INITIALIZER;
+/// In the default profile.
+- (instancetype)initWithURL:(NSString *)url delegate:(nullable id<BKTabDelegate>)delegate;
 - (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, readonly) BKProfile *profile;
 
 /// Container view. Add it to your view hierarchy, then call -activate.
 @property (nonatomic, readonly) NSView *view;

@@ -204,9 +204,14 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 - (void)bk_browserDidClose;
 @end
 
+@interface BKProfile ()
+/// Nil for the default profile (the global context).
+- (CefRefPtr<CefRequestContext>)bk_context;
+@end
+
 #pragma mark - Permissions
 
-static NSMutableDictionary<NSString *, NSNumber *> *gPermissionMemory;  // "origin|what" -> allow?
+static NSMutableDictionary<NSString *, NSNumber *> *gPermissionMemory;  // "profile|origin|what" -> allow?
 
 static NSString *BKPermissionPhrase(uint32_t mask) {
   NSMutableArray<NSString *> *parts = [NSMutableArray array];
@@ -232,9 +237,14 @@ static const uint32_t kPromptedPermissions =
 
 static void BKAskPermission(CefRefPtr<CefBrowser> browser, NSString *origin, NSString *phrase,
                             void (^decide)(BOOL allow)) {
-  NSString *key = [NSString stringWithFormat:@"%@|%@", origin, phrase];
+  // Remembered answers are per profile (keyed by its cache path); in-memory profiles never remember.
+  CefRefPtr<CefRequestContext> context = browser ? browser->GetHost()->GetRequestContext() : nullptr;
+  NSString *profileKey = context ? BKString(context->GetCachePath()) : @"";
+  BOOL canRemember = profileKey.length > 0;
+  NSString *key = [NSString stringWithFormat:@"%@|%@|%@", profileKey, origin, phrase];
   if (!gPermissionMemory) gPermissionMemory = [NSMutableDictionary dictionary];
-  if (NSNumber *known = gPermissionMemory[key]) { decide(known.boolValue); return; }
+  NSNumber *known = canRemember ? gPermissionMemory[key] : nil;
+  if (known) { decide(known.boolValue); return; }
 
   NSURL *url = [NSURL URLWithString:origin];
   NSString *site = url.host ?: origin;
@@ -243,12 +253,12 @@ static void BKAskPermission(CefRefPtr<CefBrowser> browser, NSString *origin, NSS
   alert.informativeText = @"Only allow this if you trust the site.";
   [alert addButtonWithTitle:@"Allow"];
   [alert addButtonWithTitle:@"Block"];
-  alert.showsSuppressionButton = YES;
+  alert.showsSuppressionButton = canRemember;
   alert.suppressionButton.title = @"Remember until I quit Brick";
 
   void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
     BOOL allow = response == NSAlertFirstButtonReturn;
-    if (alert.suppressionButton.state == NSControlStateValueOn) gPermissionMemory[key] = @(allow);
+    if (canRemember && alert.suppressionButton.state == NSControlStateValueOn) gPermissionMemory[key] = @(allow);
     decide(allow);
   };
   NSView *view = browser ? (__bridge NSView *)browser->GetHost()->GetWindowHandle() : nil;
@@ -610,7 +620,10 @@ class BKClient : public BKBaseClient,
   return gLibraryLoader->LoadInMain();
 }
 
+static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Profiles/<id>
+
 + (BOOL)startWithCachePath:(NSString *)cachePath {
+  gCacheRoot = [cachePath copy];
   CefMainArgs mainArgs(*_NSGetArgc(), *_NSGetArgv());
 
   CefSettings settings;
@@ -639,6 +652,119 @@ class BKClient : public BKBaseClient,
 
 @end
 
+#pragma mark - BKProfile
+
+/// Runs a block when a CEF completion callback fires.
+class BKBlockCompletion : public CefCompletionCallback {
+ public:
+  explicit BKBlockCompletion(void (^block)(void)) : block_([block copy]) {}
+  void OnComplete() override { if (block_) block_(); }
+ private:
+  void (^block_)(void);
+  IMPLEMENT_REFCOUNTING(BKBlockCompletion);
+};
+
+class BKCookiesDeleted : public CefDeleteCookiesCallback {
+ public:
+  explicit BKCookiesDeleted(void (^block)(void)) : block_([block copy]) {}
+  void OnComplete(int num_deleted) override { if (block_) block_(); }
+ private:
+  void (^block_)(void);
+  IMPLEMENT_REFCOUNTING(BKCookiesDeleted);
+};
+
+static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
+
+@implementation BKProfile {
+  CefRefPtr<CefRequestContext> _context;
+  NSString *_identifier;
+  BOOL _ephemeral;
+  BOOL _isDefault;
+}
+
++ (BKProfile *)defaultProfile {
+  static BKProfile *p;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ p = [[BKProfile alloc] initIdentifier:@"default" ephemeral:NO isDefault:YES]; });
+  return p;
+}
+
++ (BKProfile *)profileWithIdentifier:(NSString *)identifier {
+  if (!gProfiles) gProfiles = [NSMutableDictionary dictionary];
+  BKProfile *existing = gProfiles[identifier];
+  if (existing) return existing;
+  BKProfile *p = [[BKProfile alloc] initIdentifier:identifier ephemeral:NO isDefault:NO];
+  gProfiles[identifier] = p;
+  return p;
+}
+
++ (BKProfile *)ephemeralProfile {
+  NSString *id = [@"ephemeral-" stringByAppendingString:NSUUID.UUID.UUIDString];
+  return [[BKProfile alloc] initIdentifier:id ephemeral:YES isDefault:NO];
+}
+
+- (instancetype)initIdentifier:(NSString *)identifier ephemeral:(BOOL)ephemeral isDefault:(BOOL)isDefault {
+  if ((self = [super init])) {
+    _identifier = [identifier copy];
+    _ephemeral = ephemeral;
+    _isDefault = isDefault;
+  }
+  return self;
+}
+
+- (NSString *)identifier { return _identifier; }
+- (BOOL)isEphemeral { return _ephemeral; }
+
++ (NSString *)pathForIdentifier:(NSString *)identifier {
+  return [[gCacheRoot stringByAppendingPathComponent:@"Profiles"] stringByAppendingPathComponent:identifier];
+}
+
+- (CefRefPtr<CefRequestContext>)bk_context {
+  if (_isDefault) return nullptr;
+  if (!_context) {
+    CefRequestContextSettings settings;
+    if (!_ephemeral) {
+      NSString *path = [BKProfile pathForIdentifier:_identifier];
+      [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
+      CefString(&settings.cache_path) = path.UTF8String;
+      settings.persist_session_cookies = true;
+    }  // empty cache_path = in memory
+    _context = CefRequestContext::CreateContext(settings, nullptr);
+  }
+  return _context;
+}
+
+- (void)clearAllDataWithCompletion:(void (^)(void))completion {
+  void (^done)(void) = ^{ dispatch_async(dispatch_get_main_queue(), completion ?: ^{}); };
+  CefRefPtr<CefRequestContext> context = _isDefault ? CefRequestContext::GetGlobalContext() : [self bk_context];
+  if (!context) { done(); return; }
+  CefRefPtr<CefRequestContext> keep = context;
+  // Cookies, then the HTTP cache, then certificate exceptions.
+  void (^afterCache)(void) = ^{
+    keep->ClearCertificateExceptions(new BKBlockCompletion(done));
+  };
+  void (^afterCookies)(void) = ^{
+    keep->ClearHttpCache(new BKBlockCompletion(afterCache));
+  };
+  CefRefPtr<CefCookieManager> cookies = keep->GetCookieManager(nullptr);
+  if (!cookies || !cookies->DeleteCookies("", "", new BKCookiesDeleted(afterCookies))) afterCookies();
+}
+
++ (void)deleteProfileDataWithIdentifier:(NSString *)identifier {
+  NSString *path = [self pathForIdentifier:identifier];
+  for (auto &entry : gBrowsers) {
+    CefRefPtr<CefRequestContext> context = entry.second->GetHost()->GetRequestContext();
+    if (context && [BKString(context->GetCachePath()) isEqualToString:path]) {
+      NSLog(@"BKProfile: not deleting “%@”: a live browser still uses it", identifier);
+      return;
+    }
+  }
+  [gProfiles removeObjectForKey:identifier];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+}
+
+@end
+
 #pragma mark - BKTab
 
 @implementation BKTab {
@@ -650,7 +776,12 @@ class BKClient : public BKBaseClient,
 }
 
 - (instancetype)initWithURL:(NSString *)url delegate:(id<BKTabDelegate>)delegate {
+  return [self initWithURL:url profile:BKProfile.defaultProfile delegate:delegate];
+}
+
+- (instancetype)initWithURL:(NSString *)url profile:(BKProfile *)profile delegate:(id<BKTabDelegate>)delegate {
   if ((self = [super init])) {
+    _profile = profile;
     _initialURL = [url copy];
     _pendingURL = [url copy];
     _delegate = delegate;
@@ -687,7 +818,8 @@ class BKClient : public BKBaseClient,
     CefBrowserSettings browserSettings;
     _client = new BKClient(self);
     CefRefPtr<CefBrowser> browser = CefBrowserHost::CreateBrowserSync(
-        info, _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true), nullptr);
+        info, _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true),
+        [_profile bk_context]);
     [self bk_didCreateBrowser:browser];
   }
   self.browserView.hidden = NO;
