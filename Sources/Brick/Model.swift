@@ -4,8 +4,7 @@ import SwiftUI
 // Persisted model. Like Arc's StorableSidebar, the sidebar is a tree of typed
 // items; a Space is a theme plus two containers (pinned tree, flat "today").
 
-struct RGB: Codable, Hashable {
-    var r: Double, g: Double, b: Double
+extension RGB {
     var color: Color { Color(red: r, green: g, blue: b) }
 }
 

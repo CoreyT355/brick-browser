@@ -11,6 +11,7 @@ struct SidebarView: View {
     var openCommandBar: (_ editingCurrentURL: Bool) -> Void
 
     @State private var renaming: RenameTarget?
+    @State private var editingSpaceID: UUID?
     @State private var renameText = ""
     @State private var showArchive = false
     @State private var hoveringHeader = false
@@ -29,6 +30,12 @@ struct SidebarView: View {
             .environment(\.colorScheme, palette.colorScheme)
             .foregroundStyle(palette.primary)
             .ignoresSafeArea(.container, edges: .top)  // the toolbar row sits at the very top, beside the traffic lights
+            .popover(isPresented: Binding(get: { editingSpaceID != nil }, set: { if !$0 { editingSpaceID = nil } }),
+                     arrowEdge: .trailing) {
+                if let id = editingSpaceID {
+                    SpaceEditorView(store: store, spaceID: id) { editingSpaceID = nil }
+                }
+            }
             .onChange(of: store.folderToRename) { _, id in
                 guard let id else { return }
                 store.folderToRename = nil
@@ -176,13 +183,9 @@ struct SidebarView: View {
         .frame(minHeight: 22)
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
+        .onTapGesture(count: 2) { editingSpaceID = space.id }
         .contextMenu {
-            Button("Rename Space…") { beginRename(.space(space.id)) }
-            Menu("Theme") {
-                ForEach(Array(SpaceTheme.presets.enumerated()), id: \.offset) { i, theme in
-                    Button(SpaceTheme.names[i]) { store.updateSpace(space.id) { $0.theme = theme } }
-                }
-            }
+            Button("Edit Space…") { editingSpaceID = space.id }
             Button("New Folder") { store.newFolder() }
             Divider()
             Button("Delete Space", role: .destructive) { store.deleteSpace(space.id) }
@@ -232,6 +235,7 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .hoverHighlight(radius: 12)
                 .help("\(s.name)  ⌃\(i + 1)")
+                .contextMenu { Button("Edit Space…") { editingSpaceID = s.id } }
                 .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
             Spacer()
