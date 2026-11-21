@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Builds, signs, notarizes and packages Brick for distribution outside the Mac App Store.
+# Usage: scripts/release.sh [--dry-run]
+#   BRICK_SIGN_IDENTITY   Developer ID Application identity, or "-" for an ad hoc signature (no notarization)
+#   BRICK_NOTARY_PROFILE  notarytool keychain profile (see README "Release"); required for a real identity
+# --dry-run prints every signing / notarization / packaging command instead of running it.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/build/Brick.app"
+DMG="$ROOT/build/Brick.dmg"
+ENT="$ROOT/Resources/Entitlements"
+DRY=0
+[[ "${1:-}" == "--dry-run" ]] && DRY=1
+
+die() { echo "✗ $*" >&2; exit 1; }
+run() { if [[ $DRY -eq 1 ]]; then echo "  [dry-run] $*"; else "$@"; fi; }
+
+IDENTITY="${BRICK_SIGN_IDENTITY:-}"
+[[ -n "$IDENTITY" ]] || die "BRICK_SIGN_IDENTITY is not set (a Developer ID Application identity, or \"-\" for ad hoc)"
+ADHOC=0; [[ "$IDENTITY" == "-" ]] && ADHOC=1
+if [[ $ADHOC -eq 0 ]]; then
+  [[ -n "${BRICK_NOTARY_PROFILE:-}" ]] || die "BRICK_NOTARY_PROFILE is not set (run: xcrun notarytool store-credentials)"
+fi
+
+echo "→ Building (release)"
+"$ROOT/scripts/bundle.sh" release
+
+TS=(--timestamp); [[ $ADHOC -eq 1 ]] && TS=(--timestamp=none)
+SIGN=(codesign --force --options runtime "${TS[@]}" --sign "$IDENTITY")
+
+echo "→ Signing (inside-out, hardened runtime)"
+run "${SIGN[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+for HELPER in "$APP/Contents/Frameworks/"Brick\ Helper*.app; do
+  case "$HELPER" in
+    *"(Renderer)"*) E="HelperRenderer" ;;
+    *"(Plugin)"*)   E="HelperPlugin" ;;
+    *)              E="Helper" ;;   # plain, (GPU), (Alerts)
+  esac
+  run "${SIGN[@]}" --entitlements "$ENT/$E.entitlements" "$HELPER"
+done
+run "${SIGN[@]}" --entitlements "$ENT/Brick.entitlements" "$APP"
+run codesign --verify --deep --strict "$APP"
+
+notarize() {  # notarize <file>
+  run xcrun notarytool submit "$1" --keychain-profile "${BRICK_NOTARY_PROFILE:-}" --wait
+}
+
+if [[ $ADHOC -eq 0 ]]; then
+  echo "→ Notarizing the app"
+  ZIP="$ROOT/build/Brick.zip"
+  run ditto -c -k --keepParent "$APP" "$ZIP"
+  notarize "$ZIP"
+  run xcrun stapler staple "$APP"
+  run rm -f "$ZIP"
+fi
+
+echo "→ Packaging $DMG"
+STAGE="$ROOT/build/dmg-stage"
+run rm -rf "$STAGE" "$DMG"
+run mkdir -p "$STAGE"
+run ditto "$APP" "$STAGE/Brick.app"
+run ln -s /Applications "$STAGE/Applications"
+run hdiutil create -volname Brick -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+run rm -rf "$STAGE"
+if [[ $ADHOC -eq 0 ]]; then
+  run codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+  echo "→ Notarizing the disk image"
+  notarize "$DMG"
+  run xcrun stapler staple "$DMG"
+fi
+
+echo "✓ $DMG"

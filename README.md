@@ -73,7 +73,25 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 - **Per-site toggle:** the shield next to the URL pill shows the blocked count and toggles blocking per site or globally.
 - **Licenses:** Brick is GPLv3 (`LICENSE`) because it includes uBlock Origin's code. `Resources/Licenses/` (third-party notices and the GPLv3 text) is copied into `Brick.app/Contents/Resources/Licenses` along with CEF's `CREDITS.html`. This also means Brick is distributed outside the Mac App Store (Developer ID + notarization).
 - Debug: run with `BRICK_ADBLOCK_DEBUG=1` to log blocked requests and per-frame page scripts to stderr.
-- **Not implemented yet:** procedural cosmetic filters (`:has-text()`, `:upward()` and similar), HTML filtering and response-header filtering, `$removeparam`, and `$redirect` substitutions (blocked requests are cancelled instead of being answered with a stub).
+- **Procedural filters and redirects:** `:has-text()`, `:upward()` and similar run through uBlock's own procedural filterer in the page, and `$redirect` filters are answered with uBlock's stub resources (`Resources/Adblock/ubo-resources.json`).
+- **Not implemented yet:** HTML filtering and response-header filtering and `$removeparam`.
+
+## Release
+
+`scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`.
+
+One-time setup:
+
+1. Install a **Developer ID Application** certificate in your login keychain.
+2. Store notarization credentials: `xcrun notarytool store-credentials brick-notary --apple-id <id> --team-id <team>` (it asks for an app-specific password).
+
+Then:
+
+```bash
+BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_PROFILE=brick-notary scripts/release.sh
+```
+
+`--dry-run` prints the signing and packaging commands without running them. `BRICK_SIGN_IDENTITY=-` signs ad hoc and skips notarization, which is enough to test the packaging.
 
 ## Known gaps / next steps
 
