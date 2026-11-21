@@ -78,6 +78,14 @@ struct Space: Codable, Identifiable, Hashable {
     var pinned: [SidebarItem] = []
     var today: [SidebarItem] = []
     var selectedItemID: UUID?
+    /// The browsing profile this space uses; nil is the default profile.
+    var profileID: UUID?
+}
+
+/// A named browsing profile (cookies, storage, cache, permissions are separate per profile).
+struct Profile: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
 }
 
 struct ArchivedTab: Codable, Identifiable, Hashable {
@@ -95,6 +103,7 @@ struct BrickState: Codable {
     var selectedSpaceID: UUID
     var archive: [ArchivedTab] = []
     var sidebarVisible = true
+    var profiles: [Profile] = []
 
     static func initial() -> BrickState {
         let welcome = SidebarItem.tab("https://www.google.com", title: "Google")
@@ -111,6 +120,25 @@ struct BrickState: Codable {
             spaces: [personal, work],
             selectedSpaceID: personal.id
         )
+    }
+}
+
+// Written as an extension so the memberwise initialiser survives. Keys added after v1 are optional
+// on disk: older State.json files decode with defaults.
+extension BrickState {
+    private enum CodingKeys: String, CodingKey {
+        case version, favorites, spaces, selectedSpaceID, archive, sidebarVisible, profiles
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        favorites = try c.decodeIfPresent([SidebarItem].self, forKey: .favorites) ?? []
+        spaces = try c.decode([Space].self, forKey: .spaces)
+        selectedSpaceID = try c.decode(UUID.self, forKey: .selectedSpaceID)
+        archive = try c.decodeIfPresent([ArchivedTab].self, forKey: .archive) ?? []
+        sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true
+        profiles = try c.decodeIfPresent([Profile].self, forKey: .profiles) ?? []
     }
 }
 

@@ -35,6 +35,7 @@ struct SettingsView: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
+            ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
         }
         .frame(width: 520, height: 360)
     }
@@ -106,5 +107,56 @@ struct AdblockSettingsTab: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Browsing profiles: separate cookies, storage and permissions. A space picks one in its editor.
+struct ProfilesSettingsTab: View {
+    @ObservedObject var store: BrowserStore
+    @State private var newName = ""
+
+    var body: some View {
+        Form {
+            Section("Profiles") {
+                HStack {
+                    Text("Default").foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Used by spaces without a profile").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach($store.state.profiles) { $profile in
+                    HStack {
+                        TextField("Name", text: $profile.name)
+                        Text(spacesUsing(profile.id)).font(.caption).foregroundStyle(.secondary)
+                        Button("Delete", role: .destructive) { confirmDelete(profile) }
+                    }
+                }
+                HStack {
+                    TextField("New profile name", text: $newName)
+                    Button("Add") {
+                        let name = newName.trimmingCharacters(in: .whitespaces)
+                        guard !name.isEmpty else { return }
+                        store.state.profiles.append(Profile(name: name))
+                        newName = ""
+                    }
+                    .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func spacesUsing(_ id: UUID) -> String {
+        let names = store.state.spaces.filter { $0.profileID == id }.map(\.name)
+        return names.isEmpty ? "Not used" : names.joined(separator: ", ")
+    }
+
+    private func confirmDelete(_ profile: Profile) {
+        let alert = NSAlert()
+        alert.messageText = "Delete the profile “\(profile.name)”?"
+        alert.informativeText = "Its cookies, logins and site data are removed. Spaces using it switch to the default profile and their tabs reload."
+        alert.addButton(withTitle: "Delete Profile")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        if alert.runModal() == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
     }
 }

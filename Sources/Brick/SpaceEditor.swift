@@ -66,6 +66,15 @@ struct SpaceEditorView: View {
                 ColorPicker("Bottom", selection: colorBinding(\.bottom))
             }
 
+            if !store.state.profiles.isEmpty {
+                Picker("Profile", selection: Binding(
+                    get: { space?.profileID },
+                    set: { store.setSpaceProfile(spaceID, to: $0) })) {
+                    Text("Default").tag(UUID?.none)
+                    ForEach(store.state.profiles) { Text($0.name).tag(UUID?.some($0.id)) }
+                }
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel") { revert(); dismiss() }.keyboardShortcut(.cancelAction)
@@ -88,6 +97,9 @@ struct SpaceEditorView: View {
     private func revert() {
         guard let original else { return }
         store.updateSpace(spaceID) { $0.name = original.name; $0.icon = original.icon; $0.theme = original.theme }
+        if store.state.spaces.first(where: { $0.id == spaceID })?.profileID != original.profileID {
+            store.setSpaceProfile(spaceID, to: original.profileID)
+        }
     }
 
     private func colorBinding(_ keyPath: WritableKeyPath<SpaceTheme, RGB>) -> Binding<Color> {

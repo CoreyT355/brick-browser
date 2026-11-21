@@ -182,13 +182,75 @@ final class BrowserStore: NSObject, ObservableObject {
     }
 
     /// The CEF tab backing an item, created on demand (browser itself is lazy).
-    func tabFor(_ id: UUID) -> BKTab? {
-        if let tab = tabs[id] { return tab }
+    /// `shownIn` is the space it is about to be shown in (decides a favorite's profile).
+    func tabFor(_ id: UUID, shownIn spaceID: UUID? = nil) -> BKTab? {
+        let desired = desiredProfile(of: id, shownIn: spaceID)
+        if let tab = tabs[id] {
+            if isPrivate || !needsReload(current: tabProfiles[id]?.id, desired: desired) { return tab }
+            unload(id)  // running in the wrong profile: reopen in the right one
+        }
         guard let data = item(id)?.tabData else { return nil }
-        let tab = BKTab(url: data.url, profile: profile, delegate: self)
+        let tab = BKTab(url: data.url, profile: bkProfile(for: desired), delegate: self)
         tabs[id] = tab
+        tabProfiles[id] = LiveProfile(id: desired)
         idsByTab[ObjectIdentifier(tab)] = id
         return tab
+    }
+
+    // MARK: Profiles
+
+    private struct LiveProfile { var id: UUID? }
+    /// The profile each live tab was created in (nil = default).
+    private var tabProfiles: [UUID: LiveProfile] = [:]
+
+    private func bkProfile(for id: UUID?) -> BKProfile {
+        if isPrivate { return profile }
+        guard let id else { return BKProfile.default() }
+        return BKProfile(identifier: id.uuidString)
+    }
+
+    /// Which profile an item should run in (nil = default).
+    private func desiredProfile(of id: UUID, shownIn spaceID: UUID?) -> UUID? {
+        func profile(ofSpace s: UUID?) -> UUID? { state.spaces.first { $0.id == s }?.profileID }
+        switch location(of: id) {
+        case .favorites?:
+            return profileID(for: .favorite, shownInSpaceProfile: profile(ofSpace: spaceID ?? routingSession?.currentSpace.id))
+        case .pinned(let s)?: return profileID(for: .pinned(spaceProfile: profile(ofSpace: s)), shownInSpaceProfile: nil)
+        case .today(let s)?: return profileID(for: .today(spaceProfile: profile(ofSpace: s)), shownInSpaceProfile: nil)
+        case nil: return nil
+        }
+    }
+
+    /// After a move or a space's profile change: a live tab in the wrong profile is closed and, if a window
+    /// shows it, reopened in the right one.
+    func applyProfile(to ids: [UUID]) {
+        guard !isPrivate else { return }
+        for id in ids {
+            guard tabs[id] != nil else { continue }
+            let showers = sessions.filter { $0.selectedItemID == id }
+            let space = showers.first?.currentSpace.id
+            // A favorite nobody shows is re-evaluated when it is next shown.
+            if case .favorites? = location(of: id), space == nil { continue }
+            guard needsReload(current: tabProfiles[id]?.id, desired: desiredProfile(of: id, shownIn: space)) else { continue }
+            unload(id)
+            for s in showers { s.select(id) }
+        }
+    }
+
+    func setSpaceProfile(_ spaceID: UUID, to profileID: UUID?) {
+        updateSpace(spaceID) { $0.profileID = profileID }
+        guard let space = state.spaces.first(where: { $0.id == spaceID }) else { return }
+        applyProfile(to: (space.pinned.allTabs + space.today + state.favorites.allTabs).map(\.id))
+    }
+
+    /// Deletes a profile: spaces using it go back to the default profile, their tabs close, its data is removed.
+    func deleteProfile(_ id: UUID) {
+        for space in state.spaces where space.profileID == id { setSpaceProfile(space.id, to: nil) }
+        state.profiles.removeAll { $0.id == id }
+        // The tabs above close asynchronously; the engine refuses to delete a folder a live browser uses.
+        for delay in [1.5, 6.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { BKProfile.deleteData(withIdentifier: id.uuidString) }
+        }
     }
 
     // MARK: Commands
@@ -266,6 +328,7 @@ final class BrowserStore: NSObject, ObservableObject {
         idsByTab[ObjectIdentifier(tab)] = nil
         live[id] = nil
         media[id] = nil
+        tabProfiles[id] = nil
         tab.close()
         objectWillChange.send()  // rows show "open" vs "asleep" from `tabs`, which isn't published
     }
@@ -371,6 +434,7 @@ final class BrowserStore: NSObject, ObservableObject {
         case .today(let s):
             if let i = state.spaces.firstIndex(where: { $0.id == s }) { insert(into: &state.spaces[i].today) }
         }
+        applyProfile(to: [moved].allTabs.map(\.id))
     }
 
     func addSpace() {

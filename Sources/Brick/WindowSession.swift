@@ -69,7 +69,7 @@ final class WindowSession: ObservableObject {
             selectedItemBySpace[space] = nil
         }
         mirrorToState()
-        onShowTab?(id.flatMap(store.tabFor))
+        onShowTab?(id.flatMap { store.tabFor($0, shownIn: space) })
     }
 
     func selectSpace(at index: Int) {
@@ -87,7 +87,7 @@ final class WindowSession: ObservableObject {
                 selectedItemBySpace[id] = nil
             }
             mirrorToState()
-            onShowTab?(selectedItemID.flatMap(store.tabFor))
+            onShowTab?(selectedItemID.flatMap { store.tabFor($0, shownIn: id) })
         }
     }
 
@@ -178,7 +178,7 @@ final class WindowSession: ObservableObject {
         let fallback = store.state.spaces.first?.id ?? id
         selectedSpaceID = fallback
         mirrorToState()
-        onShowTab?(selectedItemID.flatMap(store.tabFor))
+        onShowTab?(selectedItemID.flatMap { store.tabFor($0, shownIn: fallback) })
     }
 
     // MARK: Persistence mirror

@@ -247,6 +247,11 @@ struct SidebarView: View {
                         .opacity(active ? 1 : 0.75)
                         .frame(width: 24, height: 24)
                         .background(active ? palette.tileFill : .clear, in: Circle())
+                        .overlay(alignment: .bottomTrailing) {
+                            if s.profileID != nil {
+                                Circle().fill(palette.primary.opacity(0.8)).frame(width: 6, height: 6)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .hoverHighlight(radius: 12)
