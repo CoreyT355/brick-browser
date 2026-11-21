@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
         _ = DownloadStore.shared
+        SyncService.shared.start(store: store)
         _ = BoostStore.shared  // pushes enabled boosts to the renderers
         makeMainWindow(primary: true)
         NSApp.activate(ignoringOtherApps: true)
