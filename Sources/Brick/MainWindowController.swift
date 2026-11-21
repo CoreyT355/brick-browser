@@ -39,14 +39,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.background = NSHostingView(rootView: ThemeBackground(store: store))
         // Line the toolbar and the sidebar toggle up with the real traffic lights.
         let lights = trafficLightGeometry()
-        let toggleSize: CGFloat = 28
-        let toggleX = lights.maxX + 6
-        root.chromeCenterY = lights.centerY
+        let toggleSize = SidebarToggleButton.size
+        let toggleX = lights.maxX + 4
         root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: toggleSize, height: toggleSize)
         root.sidebar = NSHostingView(rootView: SidebarView(
             store: store,
             chromeHeight: lights.centerY * 2,
-            chromeLeadingInset: toggleX + toggleSize + 4
+            lightsInset: toggleX,
+            toggleSidebar: { [weak self] in self?.toggleSidebar() }
         ) { [weak self] editing in
             self?.openCommandBar(editingCurrentURL: editing)
         })
@@ -75,7 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         root.webCard = webCard
         root.findBar = findHost
-        root.sidebarVisible = store.state.sidebarVisible
+        root.setSidebarVisible(store.state.sidebarVisible, animated: false)
         root.addSubview(root.background!)
         root.addSubview(root.sidebar!)
         root.addSubview(webCard)
@@ -193,11 +193,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func toggleSidebar() {
         store.state.sidebarVisible.toggle()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.2
-            root.sidebarVisible = store.state.sidebarVisible
-            root.layoutSubtreeIfNeeded()
-        }
+        root.setSidebarVisible(store.state.sidebarVisible, animated: true)
     }
 }
 
@@ -207,10 +203,41 @@ final class RootView: NSView {
     var sidebar: NSView?
     var webCard: NSView?
     var findBar: NSView?
+    /// The toggle that stays on screen while the sidebar is collapsed. While it is open, the
+    /// sidebar's own toolbar row carries the same button, in line with back/forward/reload.
     var sidebarToggle: NSView?
     var toggleFrame = NSRect(x: 78, y: 0, width: 28, height: 28)
-    var chromeCenterY: CGFloat = 14
-    var sidebarVisible = true { didSet { needsLayout = true } }
+
+    /// 1 = sidebar fully shown, 0 = hidden, in between while it animates.
+    private(set) var sidebarProgress: CGFloat = 1
+    private var animation: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    private var displayLink: CADisplayLink?
+    private let animationDuration: CFTimeInterval = 0.28
+
+    func setSidebarVisible(_ visible: Bool, animated: Bool) {
+        let target: CGFloat = visible ? 1 : 0
+        guard animated, window != nil else {
+            displayLink?.invalidate(); displayLink = nil; animation = nil
+            sidebarProgress = target
+            needsLayout = true
+            return
+        }
+        animation = (sidebarProgress, target, CACurrentMediaTime())
+        if displayLink == nil {
+            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
+            displayLink?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func animationStep(_ link: CADisplayLink) {
+        guard let a = animation else { link.invalidate(); displayLink = nil; return }
+        let t = min(1, (CACurrentMediaTime() - a.start) / animationDuration)
+        let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2  // ease in-out
+        sidebarProgress = a.from + (a.to - a.from) * CGFloat(eased)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if t >= 1 { animation = nil; link.invalidate(); displayLink = nil }
+    }
     let sidebarWidth: CGFloat = 250
     let inset: CGFloat = 8
 
@@ -219,15 +246,19 @@ final class RootView: NSView {
     override func layout() {
         super.layout()
         background?.frame = bounds
-        let sw = sidebarVisible ? sidebarWidth : 0
-        sidebar?.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
-        sidebar?.isHidden = !sidebarVisible
+        let p = sidebarProgress
+        let sw = sidebarWidth * p
+        // The sidebar slides off to the left; the page grows into the space it leaves.
+        sidebar?.frame = NSRect(x: -sidebarWidth * (1 - p), y: 0, width: sidebarWidth, height: bounds.height)
+        sidebar?.isHidden = p == 0
         sidebarToggle?.frame = toggleFrame
+        sidebarToggle?.alphaValue = 1 - p  // fades in as the sidebar's own copy slides away
+        sidebarToggle?.isHidden = p == 1
         // With the sidebar hidden the traffic lights float over the top-left, so
         // the page starts below them instead of underneath.
-        let top = sidebarVisible ? inset : 34
-        webCard?.frame = NSRect(x: sw + inset * (sidebarVisible ? 0 : 1), y: top,
-                                width: bounds.width - sw - inset * (sidebarVisible ? 1 : 2),
+        let top = inset + (34 - inset) * (1 - p)
+        let left = sw + inset * (1 - p)
+        webCard?.frame = NSRect(x: left, y: top, width: bounds.width - left - inset,
                                 height: bounds.height - top - inset)
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)

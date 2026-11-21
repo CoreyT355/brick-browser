@@ -5,7 +5,9 @@ struct SidebarView: View {
     /// Height of the row that holds the window's traffic lights, and how far in the
     /// navigation buttons start (past the lights and the sidebar toggle).
     var chromeHeight: CGFloat = 28
-    var chromeLeadingInset: CGFloat = 112
+    /// Where the sidebar toggle starts: just past the traffic lights.
+    var lightsInset: CGFloat = 75
+    var toggleSidebar: () -> Void = {}
     var openCommandBar: (_ editingCurrentURL: Bool) -> Void
 
     @State private var renaming: RenameTarget?
@@ -101,17 +103,20 @@ struct SidebarView: View {
 
     private var toolbar: some View {
         let live = store.selectedItemID.flatMap { store.live[$0] }
-        return HStack(spacing: 12) {
-            Spacer()
+        return HStack(spacing: 2) {
+            // Same row, and so the same level, as the traffic lights.
+            IconButton("sidebar.left", action: toggleSidebar)
+                .help("Toggle Sidebar  ⌘S")
+                .padding(.leading, lightsInset)
+            Spacer(minLength: 4)
             IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { store.selectedTab?.goBack() }
             IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { store.selectedTab?.goForward() }
             IconButton(live?.isLoading == true ? "xmark" : "arrow.clockwise") {
                 if live?.isLoading == true { store.selectedTab?.stopLoading() } else { store.selectedTab?.reload() }
             }
         }
-        .padding(.leading, chromeLeadingInset)  // past the traffic lights and the sidebar toggle
-        .padding(.trailing, 10)
-        .frame(height: chromeHeight)  // same row as the traffic lights, so the buttons line up with them
+        .padding(.trailing, 6)
+        .frame(height: chromeHeight)
     }
 
     private var urlPill: some View {
@@ -517,6 +522,8 @@ struct Favicon: View {
 }
 
 struct IconButton: View {
+    /// Square hit area: comfortably bigger than the glyph.
+    static let size: CGFloat = 28
     let symbol: String
     var disabled = false
     let action: () -> Void
@@ -531,12 +538,12 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 22, height: 22).contentShape(Rectangle())
+                .frame(width: IconButton.size, height: IconButton.size).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(disabled ? palette.iconDisabled : palette.icon)
         .disabled(disabled)
-        .hoverHighlight(radius: 6, enabled: !disabled)
+        .hoverHighlight(radius: 7, enabled: !disabled)
     }
 }
 
@@ -605,6 +612,7 @@ struct ThemeBackground: View {
 /// Collapses or expands the sidebar. Lives beside the traffic lights, outside the sidebar itself,
 /// so it is still there when the sidebar is hidden.
 struct SidebarToggleButton: View {
+    static let size = IconButton.size
     @ObservedObject var store: BrowserStore
     let action: () -> Void
 
@@ -612,6 +620,6 @@ struct SidebarToggleButton: View {
         IconButton("sidebar.left", action: action)
             .help("Toggle Sidebar  ⌘S")
             .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
-            .frame(width: 28, height: 28)
+            .frame(width: Self.size, height: Self.size)
     }
 }
