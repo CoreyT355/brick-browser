@@ -82,7 +82,7 @@ struct AdblockSettingsTab: View {
                 get: { adblock.enabled },
                 set: { on in
                     adblock.setEnabled(on)
-                    store.selectedTab?.reload()
+                    store.activeSession?.selectedTab?.reload()
                 }))
             HStack {
                 VStack(alignment: .leading, spacing: 2) {

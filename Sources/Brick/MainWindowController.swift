@@ -6,7 +6,15 @@ import SwiftUI
 /// One Brick window: themed background, sidebar, and an inset web card.
 final class MainWindowController: NSWindowController, NSWindowDelegate {
     let store: BrowserStore
+    let session: WindowSession
     let commandBar: CommandBarController
+    private let isPrimaryWindow: Bool
+    /// Per window; the first window mirrors it into State.json.
+    private var sidebarVisible = true {
+        didSet { if isPrimaryWindow { store.state.sidebarVisible = sidebarVisible } }
+    }
+    /// Called when the window closes so the app can forget this controller.
+    var onClose: ((MainWindowController) -> Void)?
     private let root = RootView()
     private let webCard = NSView()
     private var emptyState: NSView!
@@ -22,9 +30,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var menuBeginObserver: AnyCancellable?
     private var menuEndObserver: AnyCancellable?
 
-    init(store: BrowserStore) {
+    /// `primary` is the first window: it autosaves its frame and restores on relaunch. Later windows cascade.
+    init(store: BrowserStore, session: WindowSession, primary: Bool = true) {
         self.store = store
-        self.commandBar = CommandBarController(store: store)
+        self.session = session
+        self.isPrimaryWindow = primary
+        self.commandBar = CommandBarController(store: store, session: session)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1360, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -34,24 +45,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Only the top bar moves the window (see installWindowDrag); dragging a tab must not.
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 640, height: 400)
-        window.setFrameAutosaveName("BrickMainWindow")
+        if primary { window.setFrameAutosaveName("BrickMainWindow") }
         window.tabbingMode = .disallowed
         super.init(window: window)
         window.delegate = self
         window.acceptsMouseMovedEvents = true
+        sidebarVisible = store.state.sidebarVisible
         buildViews()
         installGestures()
         installWindowDrag()
         installEdgeReveal()
-        root.panelTheme = store.currentSpace.theme
-        store.onShowTab = { [weak self] tab in self?.show(tab) }
-        store.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
-        spaceChangeSubscription = store.$state.map(\.selectedSpaceID).sink { [weak self] _ in
+        root.panelTheme = session.currentSpace.theme
+        session.onShowTab = { [weak self] tab in self?.show(tab) }
+        session.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
+        spaceChangeSubscription = session.$selectedSpaceID.sink { [weak self] _ in
             self?.updateThemeColor()
         }
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        store.activeSession = session
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if store.activeSession === session { store.activeSession = store.sessions.first { $0 !== session } }
+        onClose?(self)
+    }
 
     deinit {
         revealHideTimer?.invalidate()
@@ -65,7 +86,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func buildViews() {
-        root.background = NSHostingView(rootView: ThemeBackground(store: store))
+        root.background = NSHostingView(rootView: ThemeBackground(store: store, session: session))
         // Line the toolbar and the sidebar toggle up with the real traffic lights.
         let lights = trafficLightGeometry()
         let toggleSize = CollapsedChromeBar.height
@@ -74,13 +95,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: CollapsedChromeBar.width, height: toggleSize)
         root.sidebar = NSHostingView(rootView: SidebarView(
             store: store,
+            session: session,
             chromeHeight: lights.centerY * 2,
             lightsInset: toggleX,
             toggleSidebar: { [weak self] in self?.toggleSidebar() }
         ) { [weak self] editing in
             self?.openCommandBar(editingCurrentURL: editing)
         })
-        let toggleHost = NSHostingView(rootView: CollapsedChromeBar(store: store) { [weak self] in
+        let toggleHost = NSHostingView(rootView: CollapsedChromeBar(store: store, session: session) { [weak self] in
             self?.toggleSidebar()
         })
         toggleHost.safeAreaRegions = []
@@ -107,7 +129,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         root.webCard = webCard
         root.findBar = findHost
-        root.setSidebarVisible(store.state.sidebarVisible, animated: false)
+        root.setSidebarVisible(sidebarVisible, animated: false)
 
         // Create panel background for edge-reveal: layer-backed view with CAGradientLayer
         let panelBg = NSView()
@@ -145,7 +167,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// withholds activation (background launch, user busy elsewhere) the page
     /// would otherwise never load.
     func restoreSelection() {
-        if shownTab == nil, let id = store.selectedItemID { store.select(id) }
+        if shownTab == nil, let id = session.selectedItemID { session.select(id) }
     }
 
     // MARK: Auto picture-in-picture
@@ -184,7 +206,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let swipeIndicator = SwipeIndicator()
 
     private func handleOverscroll(_ tab: BKTab, _ deltaX: Double) {
-        guard tab === shownTab, let id = store.selectedItemID, let live = store.live[id] else { return }
+        guard tab === shownTab, let id = session.selectedItemID, let live = store.live[id] else { return }
         let wantsBack = deltaX > 0
         if (wantsBack && !live.canGoBack) || (!wantsBack && !live.canGoForward) { return }
         overscroll.add(deltaX: deltaX, now: CACurrentMediaTime())
@@ -312,7 +334,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func handleGesture(_ event: NSEvent) {
         guard let window, event.window === window, window.isKeyWindow else { return }
-        let sidebarEdge = store.state.sidebarVisible ? root.sidebarWidth : 0
+        let sidebarEdge = sidebarVisible ? root.sidebarWidth : 0
         let x = event.locationInWindow.x
         switch event.type {
         case .swipe:
@@ -329,7 +351,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 scrollX += event.scrollingDeltaX; scrollY += event.scrollingDeltaY
             case .ended:
                 if abs(scrollX) > 90, abs(scrollX) > 2 * abs(scrollY) {
-                    store.selectAdjacentSpace(scrollX > 0 ? -1 : 1)
+                    session.selectAdjacentSpace(scrollX > 0 ? -1 : 1)
                 }
                 scrollX = 0; scrollY = 0
             default:
@@ -345,12 +367,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
         // If opening from a revealed panel, use pinFromReveal for smooth animation
-        if store.state.sidebarVisible == false && root.revealProgress > 0 {
+        if sidebarVisible == false && root.revealProgress > 0 {
             root.pinFromReveal()
             return
         }
-        store.state.sidebarVisible.toggle()
-        root.setSidebarVisible(store.state.sidebarVisible, animated: true)
+        sidebarVisible.toggle()
+        root.setSidebarVisible(sidebarVisible, animated: true)
     }
 
     // MARK: Edge-reveal floating panel
@@ -404,10 +426,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let now = CACurrentMediaTime()
 
         // isEnabled: sidebar must be collapsed (so a pin-open animation force-hides)
-        let isEnabled = store.state.sidebarVisible == false && root.sidebarProgress == 0
+        let isEnabled = sidebarVisible == false && root.sidebarProgress == 0
 
         // canReveal: sidebar collapsed, progress 0, no buttons pressed
-        let canReveal = store.state.sidebarVisible == false && root.sidebarProgress == 0 && NSEvent.pressedMouseButtons == 0
+        let canReveal = sidebarVisible == false && root.sidebarProgress == 0 && NSEvent.pressedMouseButtons == 0
 
         // suppressHide: dragging, menu tracking, or visible child window
         let suppressHide = mouseDownInside || menuTracking || hasVisibleChildWindow(window)
@@ -489,12 +511,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func updateThemeColor() {
         root.themeBackgroundColor = NSColor(
-            red: store.currentSpace.theme.top.r,
-            green: store.currentSpace.theme.top.g,
-            blue: store.currentSpace.theme.top.b,
+            red: session.currentSpace.theme.top.r,
+            green: session.currentSpace.theme.top.g,
+            blue: session.currentSpace.theme.top.b,
             alpha: 1.0
         )
-        root.panelTheme = store.currentSpace.theme
+        root.panelTheme = session.currentSpace.theme
     }
 }
 

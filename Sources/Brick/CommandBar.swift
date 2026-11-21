@@ -20,10 +20,11 @@ final class CommandBarController: NSObject, ObservableObject {
     var actionsProvider: (() -> [CommandAction])?
 
     private let store: BrowserStore
+    private let session: WindowSession
     private var panel: CommandPanel?
     private var keyMonitor: Any?
 
-    init(store: BrowserStore) { self.store = store }
+    init(store: BrowserStore, session: WindowSession) { self.store = store; self.session = session }
 
     enum Row: Identifiable {
         case open(String)
@@ -58,7 +59,7 @@ final class CommandBarController: NSObject, ObservableObject {
 
     func show(over window: NSWindow, editingCurrentURL: Bool) {
         self.editingCurrentURL = editingCurrentURL
-        let current = store.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
+        let current = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
         query = editingCurrentURL ? (current ?? "") : ""
         highlighted = 0
 
@@ -87,11 +88,11 @@ final class CommandBarController: NSObject, ObservableObject {
         guard rows.indices.contains(highlighted) else { return hide() }
         switch rows[highlighted] {
         case .open(let text):
-            if editingCurrentURL { store.navigateSelected(to: text) } else { store.openTab(text) }
+            if editingCurrentURL { session.navigateSelected(to: text) } else { session.openTab(text) }
         case .tab(let match):
-            store.reveal(match.id)
+            session.reveal(match.id)
         case .history(let entry):
-            if editingCurrentURL { store.navigateSelected(to: entry.url) } else { store.openTab(entry.url) }
+            if editingCurrentURL { session.navigateSelected(to: entry.url) } else { session.openTab(entry.url) }
         case .action(let action):
             hide()
             action.run()

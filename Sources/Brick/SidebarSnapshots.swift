@@ -15,10 +15,11 @@ enum SidebarSnapshots {
             for (i, theme) in SpaceTheme.presets.enumerated() {
                 for dark in [false, true] {
                     let store = demoStore(theme: theme)
+                    let session = WindowSession(store: store)
                     let size = NSSize(width: 250, height: 620)
                     let host = NSHostingView(rootView: ZStack(alignment: .topLeading) {
-                        ThemeBackground(store: store)
-                        SidebarView(store: store) { _ in }
+                        ThemeBackground(store: store, session: session)
+                        SidebarView(store: store, session: session) { _ in }
                     }.frame(width: size.width, height: size.height))
                     // A real (offscreen) window so AppKit-backed SwiftUI views render
                     // and the system appearance applies exactly as in the app.

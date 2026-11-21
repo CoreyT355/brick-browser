@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
     /// Height of the row that holds the window's traffic lights, and how far in the
     /// navigation buttons start (past the lights and the sidebar toggle).
     var chromeHeight: CGFloat = 28
@@ -21,11 +22,12 @@ struct SidebarView: View {
         var id: UUID { switch self { case .item(let i), .space(let i): i } }
     }
 
-    private var space: Space { store.currentSpace }
+    private var space: Space { session.currentSpace }
     private var palette: SidebarPalette { SidebarPalette(theme: space.theme) }
 
     var body: some View {
         content
+            .environmentObject(session)
             .environment(\.sidebarPalette, palette)
             .environment(\.colorScheme, palette.colorScheme)
             .foregroundStyle(palette.primary)
@@ -68,7 +70,7 @@ struct SidebarView: View {
 
     /// New content enters from the side the user is moving toward; the old content leaves the other way.
     private var slide: AnyTransition {
-        let forward = store.spaceDirection > 0
+        let forward = session.spaceDirection > 0
         return .asymmetric(
             insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
             removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
@@ -109,17 +111,17 @@ struct SidebarView: View {
     }
 
     private var toolbar: some View {
-        let live = store.selectedItemID.flatMap { store.live[$0] }
+        let live = session.selectedItemID.flatMap { store.live[$0] }
         return HStack(spacing: 2) {
             // Same row, and so the same level, as the traffic lights.
             IconButton("sidebar.left", action: toggleSidebar)
                 .help("Toggle Sidebar  ⌘S")
                 .padding(.leading, lightsInset)
             Spacer(minLength: 4)
-            IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { store.selectedTab?.goBack() }
-            IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { store.selectedTab?.goForward() }
+            IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { session.selectedTab?.goBack() }
+            IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { session.selectedTab?.goForward() }
             IconButton(live?.isLoading == true ? "xmark" : "arrow.clockwise") {
-                if live?.isLoading == true { store.selectedTab?.stopLoading() } else { store.selectedTab?.reload() }
+                if live?.isLoading == true { session.selectedTab?.stopLoading() } else { session.selectedTab?.reload() }
             }
         }
         .padding(.trailing, 6)
@@ -127,7 +129,7 @@ struct SidebarView: View {
     }
 
     private var urlPill: some View {
-        let url = store.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
+        let url = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
         return HStack(spacing: 6) {
             Button { openCommandBar(true) } label: {
                 HStack {
@@ -142,15 +144,15 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .hoverHighlight()
-            ShieldButton(store: store)
+            ShieldButton(store: store, session: session)
         }
     }
 
     private var favorites: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
             ForEach(store.state.favorites) { item in
-                let selected = store.selectedItemID == item.id
-                Button { store.select(item.id) } label: {
+                let selected = session.selectedItemID == item.id
+                Button { session.select(item.id) } label: {
                     Favicon(item: item, size: 20)
                         .frame(maxWidth: .infinity).frame(height: 44)
                         .background(selected ? palette.selectedFill : palette.tileFill,
@@ -171,7 +173,7 @@ struct SidebarView: View {
                 .hoverHighlight(radius: 10)
                 .help(item.title)
                 .draggable(item.id.uuidString)
-                .contextMenu { ItemMenu(store: store, item: item, onRename: beginRename) }
+                .contextMenu { ItemMenu(store: store, session: session, item: item, onRename: beginRename) }
             }
         }
         .dropDestination(for: String.self) { ids, _ in drop(ids, to: .favorites); return true }
@@ -183,7 +185,7 @@ struct SidebarView: View {
             Text(space.name).font(.headline).foregroundStyle(palette.primary)
             Spacer()
             if hoveringHeader {
-                IconButton("folder.badge.plus") { store.newFolder() }
+                IconButton("folder.badge.plus") { session.newFolder() }
                     .help("New Folder")
             }
         }
@@ -194,7 +196,7 @@ struct SidebarView: View {
         .onTapGesture(count: 2) { editingSpaceID = space.id }
         .contextMenu {
             Button("Edit Space…") { editingSpaceID = space.id }
-            Button("New Folder") { store.newFolder() }
+            Button("New Folder") { session.newFolder() }
             Divider()
             Button("Delete Space", role: .destructive) { store.deleteSpace(space.id) }
                 .disabled(store.state.spaces.count < 2)
@@ -206,7 +208,7 @@ struct SidebarView: View {
         HStack {
             Rectangle().fill(palette.divider).frame(height: 1)
             if !space.today.isEmpty {
-                Button("Clear") { store.clearToday() }
+                Button("Clear") { session.clearToday() }
                     .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(palette.secondary)
             }
         }
@@ -229,11 +231,11 @@ struct SidebarView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             IconButton("archivebox") { showArchive.toggle() }
-                .popover(isPresented: $showArchive) { ArchiveView(store: store) }
+                .popover(isPresented: $showArchive) { ArchiveView(store: store, session: session) }
             Spacer()
             ForEach(Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
                 let active = s.id == space.id
-                Button { store.selectSpace(at: i) } label: {
+                Button { session.selectSpace(at: i) } label: {
                     Text(s.icon)
                         .font(.system(size: 13))
                         .opacity(active ? 1 : 0.75)
@@ -247,7 +249,7 @@ struct SidebarView: View {
                 .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
             Spacer()
-            IconButton("plus") { store.newSpace() }
+            IconButton("plus") { session.newSpace() }
         }
     }
 
@@ -283,6 +285,7 @@ struct SidebarView: View {
 
 struct SidebarRow: View {
     @ObservedObject var store: BrowserStore
+    @EnvironmentObject var session: WindowSession
     let item: SidebarItem
     let depth: Int
     var onRename: (SidebarView.RenameTarget) -> Void
@@ -296,7 +299,7 @@ struct SidebarRow: View {
         }
     }
 
-    private var isSelected: Bool { store.selectedItemID == item.id }
+    private var isSelected: Bool { session.selectedItemID == item.id }
 
     private var isPinnedHere: Bool {
         if case .today = store.location(of: item.id) { return false }
@@ -363,13 +366,13 @@ struct SidebarRow: View {
                 .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 3, y: 1)
         }
         .contentShape(Rectangle())
-        .onTapGesture { store.select(item.id) }
+        .onTapGesture { session.select(item.id) }
         .onHover { hovering = $0 }
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
             moveBefore(ids); return true
         }
-        .contextMenu { ItemMenu(store: store, item: item, onRename: onRename) }
+        .contextMenu { ItemMenu(store: store, session: session, item: item, onRename: onRename) }
     }
 
     @ViewBuilder
@@ -403,7 +406,7 @@ struct SidebarRow: View {
             }
             return true
         }
-        .contextMenu { ItemMenu(store: store, item: item, onRename: onRename) }
+        .contextMenu { ItemMenu(store: store, session: session, item: item, onRename: onRename) }
 
         Collapsible(isExpanded: folder.isExpanded) {
             VStack(alignment: .leading, spacing: 2) {
@@ -428,6 +431,7 @@ struct SidebarRow: View {
 
 struct ItemMenu: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
     let item: SidebarItem
     var onRename: (SidebarView.RenameTarget) -> Void
 
@@ -447,13 +451,13 @@ struct ItemMenu: View {
             }
             if store.location(of: item.id) != .favorites {
                 Menu("Move to Folder") {
-                    ForEach(store.foldersInCurrentSpace()) { folder in
+                    ForEach(store.folders(in: session.currentSpace)) { folder in
                         Button(folder.title) {
-                            store.move(item.id, to: .pinned(store.currentSpace.id), folder: folder.id)
+                            store.move(item.id, to: .pinned(session.currentSpace.id), folder: folder.id)
                         }
                     }
-                    if !store.foldersInCurrentSpace().isEmpty { Divider() }
-                    Button("New Folder…") { store.newFolder(containing: item.id) }
+                    if !store.folders(in: session.currentSpace).isEmpty { Divider() }
+                    Button("New Folder…") { session.newFolder(containing: item.id) }
                 }
             }
             Menu("Move to Space") {
@@ -504,21 +508,10 @@ extension BrowserStore {
         return (location, parent, items)
     }
 
-    /// Every folder in this space's pinned area, nested ones included.
-    func foldersInCurrentSpace() -> [SidebarItem] {
-        func collect(_ items: [SidebarItem]) -> [SidebarItem] {
-            items.flatMap { item -> [SidebarItem] in
-                guard case .folder(let f) = item.kind else { return [] }
-                return [item] + collect(f.children)
-            }
-        }
-        return collect(currentSpace.pinned)
-    }
-
     func deleteFolder(_ id: UUID) {
         guard let folder = item(id), folder.isFolder else { return }
         for child in [folder].allTabs { unload(child.id) }
-        if selectedItemID.map({ [folder].find($0) != nil }) == true { select(nil) }
+        for session in sessions where session.selectedItemID.map({ [folder].find($0) != nil }) == true { session.select(nil) }
         if state.favorites.remove(id) != nil { return }
         for i in state.spaces.indices {
             if state.spaces[i].pinned.remove(id) != nil { return }
@@ -657,6 +650,7 @@ struct Collapsible<Content: View>: View {
 
 struct ArchiveView: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -666,7 +660,7 @@ struct ArchiveView: View {
                     .foregroundStyle(.softLabel).font(.caption)
             }
             List(store.state.archive.prefix(100)) { tab in
-                Button { store.restore(tab) } label: {
+                Button { session.restore(tab) } label: {
                     VStack(alignment: .leading) {
                         Text(tab.title).lineLimit(1)
                         Text(tab.url.displayHost).font(.caption).foregroundStyle(.softLabel)
@@ -682,9 +676,10 @@ struct ArchiveView: View {
 
 struct ThemeBackground: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
 
     var body: some View {
-        let theme = store.currentSpace.theme
+        let theme = session.currentSpace.theme
         LinearGradient(colors: [theme.top.color, theme.bottom.color], startPoint: .top, endPoint: .bottom)
             .animation(.easeInOut(duration: 0.35), value: theme)
             .ignoresSafeArea()
@@ -698,20 +693,21 @@ struct CollapsedChromeBar: View {
     /// Toggle plus back, forward and reload, with the row's spacing.
     static let width = IconButton.size * 4 + 2 * 3
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
     let action: () -> Void
 
     var body: some View {
-        let live = store.selectedItemID.flatMap { store.live[$0] }
+        let live = session.selectedItemID.flatMap { store.live[$0] }
         HStack(spacing: 2) {
             IconButton("sidebar.left", action: action)
                 .help("Toggle Sidebar  ⌘S")
-            IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { store.selectedTab?.goBack() }
-            IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { store.selectedTab?.goForward() }
+            IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { session.selectedTab?.goBack() }
+            IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { session.selectedTab?.goForward() }
             IconButton(live?.isLoading == true ? "xmark" : "arrow.clockwise") {
-                if live?.isLoading == true { store.selectedTab?.stopLoading() } else { store.selectedTab?.reload() }
+                if live?.isLoading == true { session.selectedTab?.stopLoading() } else { session.selectedTab?.reload() }
             }
         }
-        .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
+        .environment(\.sidebarPalette, SidebarPalette(theme: session.currentSpace.theme))
         .frame(width: Self.width, height: Self.height)
         .ignoresSafeArea(.container, edges: .top)  // avoid titlebar safe-area inset pushing the icons down
     }

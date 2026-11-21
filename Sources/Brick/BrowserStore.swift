@@ -29,10 +29,12 @@ final class BrowserStore: NSObject, ObservableObject {
     @Published private(set) var live: [UUID: LiveTabState] = [:]
     let adblock = AdblockService()
 
-    /// Called whenever the tab that should be on screen changes.
-    var onShowTab: ((BKTab?) -> Void)?
-    /// The page reported unconsumed horizontal wheel movement (positive = back).
-    var onOverscroll: ((BKTab, Double) -> Void)?
+    /// One session per main window (see WindowSession.swift). Weakly held; the windows own them.
+    private struct WeakSession { weak var session: WindowSession? }
+    private var sessionRefs: [WeakSession] = []
+    var sessions: [WindowSession] { sessionRefs.compactMap(\.session) }
+    /// The key main window's session: where menu commands and links from other apps act.
+    weak var activeSession: WindowSession?
 
     private var media: [UUID: MediaState] = [:]
     private var tabs: [UUID: BKTab] = [:]
@@ -92,12 +94,36 @@ final class BrowserStore: NSObject, ObservableObject {
 
     // MARK: Lookup
 
-    var spaceIndex: Int {
-        state.spaces.firstIndex { $0.id == state.selectedSpaceID } ?? 0
+    func register(_ session: WindowSession) {
+        sessionRefs.removeAll { $0.session == nil }
+        sessionRefs.append(WeakSession(session: session))
+        if activeSession == nil { activeSession = session }
     }
-    var currentSpace: Space { state.spaces[spaceIndex] }
-    var selectedItemID: UUID? { currentSpace.selectedItemID }
-    var selectedTab: BKTab? { selectedItemID.flatMap { tabs[$0] } }
+
+    func unregister(_ session: WindowSession) {
+        sessionRefs.removeAll { $0.session == nil || $0.session === session }
+    }
+
+    func isPrimary(_ session: WindowSession) -> Bool { sessions.first === session }
+
+    /// The session new content goes to: the key window's, else the first.
+    private var routingSession: WindowSession? { activeSession ?? sessions.first }
+
+    func existingTab(for id: UUID) -> BKTab? { tabs[id] }
+
+    func touch(_ id: UUID) { mutateItem(id) { $0.lastActiveAt = Date() } }
+
+    /// Whether a window other than `session` has this item selected (on screen).
+    func isShown(_ id: UUID, except session: WindowSession) -> Bool {
+        sessions.contains { $0 !== session && $0.selectedItemID == id }
+    }
+
+    /// Moves a tab out of every other window before `session` shows it.
+    func displace(_ id: UUID, except session: WindowSession) {
+        for other in sessions where other !== session && other.selectedItemID == id {
+            other.itemGone(id, replacement: neighborForClose(of: id))
+        }
+    }
 
     func item(_ id: UUID) -> SidebarItem? {
         if let hit = state.favorites.find(id) { return hit }
@@ -135,57 +161,8 @@ final class BrowserStore: NSObject, ObservableObject {
         return nil
     }
 
-    // MARK: Selection
-
-    func select(_ id: UUID?) {
-        state.spaces[spaceIndex].selectedItemID = id
-        if let id { mutateItem(id) { $0.lastActiveAt = Date() } }
-        onShowTab?(id.flatMap(tabFor))
-    }
-
-    /// +1 when the last switch moved to a later space, -1 to an earlier one. The sidebar
-    /// slides its content that way.
-    @Published private(set) var spaceDirection = 1
-
-    func selectSpace(at index: Int) {
-        guard state.spaces.indices.contains(index), index != spaceIndex else { return }
-        // Publish the direction first and change the space on the next turn: SwiftUI plays a
-        // removed view's transition as it was last rendered, so the direction must already be
-        // in the old content when it leaves.
-        spaceDirection = index > spaceIndex ? 1 : -1
-        let id = state.spaces[index].id
-        DispatchQueue.main.async { [self] in
-            withAnimation(.easeInOut(duration: 0.3)) { state.selectedSpaceID = id }
-            onShowTab?(selectedItemID.flatMap(tabFor))
-        }
-    }
-
-    func selectAdjacentTab(_ delta: Int) {
-        let order = (state.favorites + currentSpace.pinned.allTabs + currentSpace.today).map(\.id)
-        guard !order.isEmpty else { return }
-        let current = selectedItemID.flatMap { order.firstIndex(of: $0) } ?? 0
-        select(order[(current + delta + order.count) % order.count])
-    }
-
-    /// ⌘1…⌘9: favorites first, then this space's pinned tabs, as in Arc.
-    func selectPinned(at index: Int) {
-        let order = (state.favorites + currentSpace.pinned.allTabs).map(\.id)
-        guard order.indices.contains(index) else { return }
-        select(order[index])
-    }
-
-    func selectAdjacentSpace(_ delta: Int) {
-        selectSpace(at: spaceIndex + delta)  // ignored past either end
-    }
-
-    /// ⌘⇧T: the most recently closed (or auto-archived) tab.
-    func reopenClosedTab() {
-        guard let last = state.archive.first else { return }
-        restore(last)
-    }
-
     /// The CEF tab backing an item, created on demand (browser itself is lazy).
-    private func tabFor(_ id: UUID) -> BKTab? {
+    func tabFor(_ id: UUID) -> BKTab? {
         if let tab = tabs[id] { return tab }
         guard let data = item(id)?.tabData else { return nil }
         let tab = BKTab(url: data.url, delegate: self)
@@ -196,29 +173,28 @@ final class BrowserStore: NSObject, ObservableObject {
 
     // MARK: Commands
 
-    func openTab(_ input: String, foreground: Bool = true, in spaceID: UUID? = nil) {
-        let url = input.resolvedURL
+    /// Creates a Today tab at the top of a space without selecting it.
+    @discardableResult
+    func insertTab(url: String, in spaceID: UUID) -> SidebarItem {
         let item = SidebarItem.tab(url)
-        let index = spaceID.flatMap { id in state.spaces.firstIndex { $0.id == id } } ?? spaceIndex
+        let index = state.spaces.firstIndex { $0.id == spaceID } ?? 0
         state.spaces[index].today.insert(item, at: 0)
-        if foreground && index == spaceIndex { select(item.id) }
+        return item
     }
 
-    func navigateSelected(to input: String) {
-        guard let id = selectedItemID else { return openTab(input) }
-        let url = input.resolvedURL
+    /// Opens a tab in the key window (links from other apps, "Open in Brick").
+    func openTab(_ input: String, foreground: Bool = true, in spaceID: UUID? = nil) {
+        routingSession?.openTab(input, foreground: foreground, in: spaceID)
+    }
+
+    func navigate(_ id: UUID, to url: String) {
         if let tab = tabFor(id) { tab.loadURL(url) }
         mutateItem(id) { item in
             if case .tab(var data) = item.kind { data.currentURL = url; item.kind = .tab(data) }
         }
     }
 
-    /// ⌘W. Today tabs are archived; pinned/favorites are unloaded and reset.
-    func closeSelected() {
-        guard let id = selectedItemID else { return }
-        close(id)
-    }
-
+    /// ⌘W (WindowSession.closeSelected). Today tabs are archived; pinned/favorites are unloaded and reset.
     func close(_ id: UUID) {
         guard let loc = location(of: id) else { return }
         let neighbor = neighborForClose(of: id)
@@ -234,7 +210,12 @@ final class BrowserStore: NSObject, ObservableObject {
                 if case .tab(var data) = item.kind { data.currentURL = nil; item.kind = .tab(data) }
             }
         }
-        if selectedItemID == id { select(neighbor) }
+        repairSelections(id, replacement: neighbor)
+    }
+
+    /// Every window that had `id` selected moves on.
+    private func repairSelections(_ id: UUID, replacement: UUID?) {
+        for session in sessions { session.itemGone(id, replacement: replacement) }
     }
 
     /// Sends a pinned tab or favorite back to its pinned URL.
@@ -248,13 +229,16 @@ final class BrowserStore: NSObject, ObservableObject {
         objectWillChange.send()
     }
 
-    private func neighborForClose(of id: UUID) -> UUID? {
-        let today = currentSpace.today.map(\.id)
-        if let i = today.firstIndex(of: id) {
-            if i + 1 < today.count { return today[i + 1] }
-            if i > 0 { return today[i - 1] }
-        }
-        return nil
+    /// The Today tab to show after `id` goes away: the next one, else the previous, skipping tabs other
+    /// windows are showing. Nil for pinned tabs and favorites (the window shows its empty state).
+    func neighborForClose(of id: UUID) -> UUID? {
+        guard case .today(let spaceID)? = location(of: id),
+              let space = state.spaces.first(where: { $0.id == spaceID }),
+              let i = space.today.firstIndex(where: { $0.id == id }) else { return nil }
+        let today = space.today.map(\.id)
+        let shown = Set(sessions.compactMap(\.selectedItemID))
+        let candidates = Array(today[(i + 1)...]) + today[..<i].reversed()
+        return candidates.first { !shown.contains($0) }
     }
 
     func unload(_ id: UUID) {
@@ -268,10 +252,9 @@ final class BrowserStore: NSObject, ObservableObject {
 
     /// The dash button: closes the page but keeps the row in the sidebar, asleep.
     func sleep(_ id: UUID) {
-        let wasSelected = selectedItemID == id
         let neighbor = neighborForClose(of: id)
         unload(id)
-        if wasSelected { select(neighbor) }
+        repairSelections(id, replacement: neighbor)
     }
 
     /// The X button on a sleeping tab: takes it out of the sidebar. It stays in the archive.
@@ -281,7 +264,7 @@ final class BrowserStore: NSObject, ObservableObject {
         let spaceID: UUID
         switch location(of: id) {
         case .pinned(let s), .today(let s): spaceID = s
-        default: spaceID = currentSpace.id
+        default: spaceID = routingSession?.currentSpace.id ?? state.spaces[0].id
         }
         unload(id)
         if let data = item.tabData {
@@ -289,7 +272,7 @@ final class BrowserStore: NSObject, ObservableObject {
             state.archive = Array(state.archive.prefix(500))
         }
         _ = removeItem(id)
-        if selectedItemID == id { select(neighbor) }
+        repairSelections(id, replacement: neighbor)
     }
 
     /// ⌘D. Moves a tab between Today and Pinned in its space.
@@ -324,10 +307,11 @@ final class BrowserStore: NSObject, ObservableObject {
     /// Creates a folder at the top of this space's pinned area (as Arc does), optionally
     /// moving a tab into it, and asks the sidebar to name it.
     @discardableResult
-    func newFolder(containing tab: UUID? = nil) -> UUID {
+    func newFolder(containing tab: UUID? = nil, in spaceID: UUID) -> UUID {
         let folder = SidebarItem.folder("New Folder")
-        state.spaces[spaceIndex].pinned.insert(folder, at: 0)
-        if let tab { move(tab, to: .pinned(currentSpace.id), folder: folder.id) }
+        let index = state.spaces.firstIndex { $0.id == spaceID } ?? 0
+        state.spaces[index].pinned.insert(folder, at: 0)
+        if let tab { move(tab, to: .pinned(spaceID), folder: folder.id) }
         folderToRename = folder.id
         return folder.id
     }
@@ -369,12 +353,11 @@ final class BrowserStore: NSObject, ObservableObject {
         }
     }
 
-    func newSpace() {
+    func addSpace() {
         let theme = SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
         let icons = ["✨", "🎨", "📚", "🧪", "🎧", "🌱"]
         let space = Space(name: "Space \(state.spaces.count + 1)", icon: icons[state.spaces.count % icons.count], theme: theme)
         state.spaces.append(space)
-        selectSpace(at: state.spaces.count - 1)
     }
 
     func deleteSpace(_ id: UUID) {
@@ -382,7 +365,11 @@ final class BrowserStore: NSObject, ObservableObject {
         let space = state.spaces[i]
         for tab in space.pinned.allTabs + space.today { unload(tab.id) }
         state.spaces.remove(at: i)
-        if state.selectedSpaceID == id { selectSpace(at: max(0, i - 1)) }
+        for session in sessions {
+            let wasShowing = session.selectedSpaceID == id
+            session.spaceGone(id)
+            if wasShowing { session.selectSpace(at: max(0, i - 1)) }
+        }
     }
 
     func updateSpace(_ id: UUID, _ body: (inout Space) -> Void) {
@@ -390,13 +377,11 @@ final class BrowserStore: NSObject, ObservableObject {
         body(&state.spaces[i])
     }
 
-    func clearToday() {
-        for tab in currentSpace.today where tab.id != selectedItemID { close(tab.id) }
-    }
-
-    func restore(_ archived: ArchivedTab) {
-        state.archive.removeAll { $0.id == archived.id }
-        openTab(archived.url, in: archived.spaceID)
+    /// Closes a space's Today tabs, except ones a window has selected.
+    func clearToday(in spaceID: UUID) {
+        guard let space = state.spaces.first(where: { $0.id == spaceID }) else { return }
+        let shown = Set(sessions.compactMap(\.selectedItemID))
+        for tab in space.today where !shown.contains(tab.id) { close(tab.id) }
     }
 
     /// Arc-style auto-archive: Today tabs untouched for the interval in Settings (0 = never).
@@ -405,7 +390,8 @@ final class BrowserStore: NSObject, ObservableObject {
         guard hours > 0 else { return }
         let cutoff = Date().addingTimeInterval(-Double(hours) * 3600)
         for space in state.spaces {
-            for tab in space.today where tab.lastActiveAt < cutoff && tab.id != space.selectedItemID {
+            let shown = Set(sessions.compactMap(\.selectedItemID))
+            for tab in space.today where tab.lastActiveAt < cutoff && !shown.contains(tab.id) {
                 close(tab.id)
             }
         }
@@ -441,15 +427,6 @@ final class BrowserStore: NSObject, ObservableObject {
         consider(state.favorites, nil)
         for space in state.spaces { consider(space.pinned.allTabs + space.today, space.name) }
         return Array(results.prefix(8))
-    }
-
-    func reveal(_ id: UUID) {
-        if case .pinned(let s) = location(of: id), let i = state.spaces.firstIndex(where: { $0.id == s }) {
-            state.selectedSpaceID = state.spaces[i].id
-        } else if case .today(let s) = location(of: id), let i = state.spaces.firstIndex(where: { $0.id == s }) {
-            state.selectedSpaceID = state.spaces[i].id
-        }
-        select(id)
     }
 }
 
@@ -501,7 +478,8 @@ extension BrowserStore: BKTabDelegate {
     }
 
     func tab(_ tab: BKTab, requestsNewTabWithURL url: String, foreground: Bool) {
-        openTab(url, foreground: foreground)
+        let owner = id(for: tab).flatMap { id in sessions.first { $0.selectedItemID == id } } ?? routingSession
+        owner?.openTab(url, foreground: foreground)
     }
 
     /// Whether the page in this tab is currently playing video.
@@ -534,7 +512,8 @@ extension BrowserStore: BKTabDelegate {
     }
 
     func tab(_ tab: BKTab, didOverscrollHorizontally deltaX: Double) {
-        onOverscroll?(tab, deltaX)
+        guard let id = id(for: tab) else { return }
+        sessions.first { $0.selectedItemID == id }?.onOverscroll?(tab, deltaX)
     }
 
     func tab(_ tab: BKTab, didBlockRequestToURL url: String) {

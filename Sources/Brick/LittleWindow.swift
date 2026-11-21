@@ -54,7 +54,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, BKTabD
 
     private func promote() {
         store.openTab(model.url)
-        NSApp.windows.first { $0.windowController is MainWindowController }?.makeKeyAndOrderFront(nil)
+        let target = NSApp.windows.first { ($0.windowController as? MainWindowController)?.session === store.activeSession }
+            ?? NSApp.windows.first { $0.windowController is MainWindowController }
+        target?.makeKeyAndOrderFront(nil)
         window?.close()
     }
 

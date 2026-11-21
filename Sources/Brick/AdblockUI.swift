@@ -3,21 +3,23 @@ import SwiftUI
 /// Shield next to the URL pill: blocked count for the current page + popover.
 struct ShieldButton: View {
     @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
     @ObservedObject var adblock: AdblockService
     @State private var open = false
     @Environment(\.sidebarPalette) private var palette
 
-    init(store: BrowserStore) {
+    init(store: BrowserStore, session: WindowSession) {
         self.store = store
+        self.session = session
         self.adblock = store.adblock
     }
 
     private var host: String? {
-        store.selectedItemID
+        session.selectedItemID
             .flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
             .map(\.displayHost)
     }
-    private var blocked: Int { store.selectedItemID.flatMap { store.live[$0]?.blocked } ?? 0 }
+    private var blocked: Int { session.selectedItemID.flatMap { store.live[$0]?.blocked } ?? 0 }
     private var active: Bool { host.map(adblock.isEnabled(for:)) ?? adblock.enabled }
 
     var body: some View {
@@ -38,13 +40,13 @@ struct ShieldButton: View {
         .hoverHighlight()
         .help("Ad Blocker")
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            ShieldPopover(store: store, adblock: adblock, host: host, blocked: blocked)
+            ShieldPopover(session: session, adblock: adblock, host: host, blocked: blocked)
         }
     }
 }
 
 struct ShieldPopover: View {
-    @ObservedObject var store: BrowserStore
+    @ObservedObject var session: WindowSession
     @ObservedObject var adblock: AdblockService
     let host: String?
     let blocked: Int
@@ -63,7 +65,7 @@ struct ShieldPopover: View {
                     get: { adblock.isEnabled(for: host) },
                     set: { on in
                         adblock.setEnabled(on, for: host)
-                        store.selectedTab?.reload()
+                        session.selectedTab?.reload()
                     })
                 ) {
                     Text("Block ads on \(host)")
@@ -75,7 +77,7 @@ struct ShieldPopover: View {
                 get: { adblock.enabled },
                 set: { on in
                     adblock.setEnabled(on)
-                    store.selectedTab?.reload()
+                    session.selectedTab?.reload()
                 }))
 
             Divider()

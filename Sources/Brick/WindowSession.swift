@@ -1,0 +1,209 @@
+import SwiftUI
+import AppKit
+import BrickEngine
+
+// Per-window selection.
+//
+// Approach: everything that reads or writes "which space / which tab is selected" lives HERE, on a
+// WindowSession, one per main window. BrowserStore keeps only shared data (spaces, items, live tab state)
+// and session-agnostic operations. Views and menu actions reach selection through their window's session
+// (SwiftUI: @EnvironmentObject WindowSession; menus: BrowserStore.activeSession, the key window's session).
+//
+// Rules the store enforces together with the sessions:
+//  * One BKTab is on screen in at most one window. Selecting a tab another window shows moves it here;
+//    the other window falls back to a neighbouring Today tab, or its empty state.
+//  * BrickState.selectedSpaceID and Space.selectedItemID mirror the FIRST session, so State.json and
+//    relaunch restore work as before.
+//  * When an item disappears from the shared model every session that had it selected is repaired.
+
+final class WindowSession: ObservableObject {
+    unowned let store: BrowserStore
+
+    @Published private(set) var selectedSpaceID: UUID
+    @Published private(set) var selectedItemBySpace: [UUID: UUID]
+    /// +1 when the last switch moved to a later space, -1 to an earlier one; the sidebar slides that way.
+    @Published private(set) var spaceDirection = 1
+
+    /// The window controller shows this tab (nil: empty state).
+    var onShowTab: ((BKTab?) -> Void)?
+    /// The page reported unconsumed horizontal wheel movement (positive = back).
+    var onOverscroll: ((BKTab, Double) -> Void)?
+
+    /// A session for the first window restores the persisted selection; later windows start on
+    /// `copying`'s space with nothing selected.
+    init(store: BrowserStore, copying other: WindowSession? = nil) {
+        self.store = store
+        if let other {
+            selectedSpaceID = other.selectedSpaceID
+            selectedItemBySpace = [:]
+        } else {
+            selectedSpaceID = store.state.selectedSpaceID
+            var map: [UUID: UUID] = [:]
+            for space in store.state.spaces { if let id = space.selectedItemID { map[space.id] = id } }
+            selectedItemBySpace = map
+        }
+        store.register(self)
+    }
+
+    deinit { store.unregister(self) }
+
+    // MARK: Lookup
+
+    var spaceIndex: Int { store.state.spaces.firstIndex { $0.id == selectedSpaceID } ?? 0 }
+    var currentSpace: Space { store.state.spaces[spaceIndex] }
+    var selectedItemID: UUID? { selectedItemBySpace[currentSpace.id] }
+    var selectedTab: BKTab? { selectedItemID.flatMap { store.existingTab(for: $0) } }
+
+    private var isPrimary: Bool { store.isPrimary(self) }
+
+    // MARK: Selection
+
+    func select(_ id: UUID?) {
+        let space = currentSpace.id
+        if let id {
+            // A tab can only be on screen once: pull it out of any other window first.
+            store.displace(id, except: self)
+            selectedItemBySpace[space] = id
+            store.touch(id)
+        } else {
+            selectedItemBySpace[space] = nil
+        }
+        mirrorToState()
+        onShowTab?(id.flatMap(store.tabFor))
+    }
+
+    func selectSpace(at index: Int) {
+        guard store.state.spaces.indices.contains(index), index != spaceIndex else { return }
+        // Publish the direction first and change the space on the next turn: SwiftUI plays a
+        // removed view's transition as it was last rendered, so the direction must already be
+        // in the old content when it leaves.
+        spaceDirection = index > spaceIndex ? 1 : -1
+        let id = store.state.spaces[index].id
+        DispatchQueue.main.async { [self] in
+            guard store.state.spaces.contains(where: { $0.id == id }) else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { selectedSpaceID = id }
+            // Restore this space's last selection unless another window has taken that tab.
+            if let remembered = selectedItemBySpace[id], store.isShown(remembered, except: self) {
+                selectedItemBySpace[id] = nil
+            }
+            mirrorToState()
+            onShowTab?(selectedItemID.flatMap(store.tabFor))
+        }
+    }
+
+    func selectAdjacentSpace(_ delta: Int) {
+        selectSpace(at: spaceIndex + delta)  // ignored past either end
+    }
+
+    func selectAdjacentTab(_ delta: Int) {
+        let order = (store.state.favorites + currentSpace.pinned.allTabs + currentSpace.today).map(\.id)
+        guard !order.isEmpty else { return }
+        let current = selectedItemID.flatMap { order.firstIndex(of: $0) } ?? 0
+        select(order[(current + delta + order.count) % order.count])
+    }
+
+    /// ⌘1…⌘9: favorites first, then this space's pinned tabs, as in Arc.
+    func selectPinned(at index: Int) {
+        let order = (store.state.favorites + currentSpace.pinned.allTabs).map(\.id)
+        guard order.indices.contains(index) else { return }
+        select(order[index])
+    }
+
+    /// Jumps to an item wherever it lives (switching space if needed) and selects it.
+    func reveal(_ id: UUID) {
+        switch store.location(of: id) {
+        case .pinned(let s), .today(let s):
+            if s != selectedSpaceID { selectedSpaceID = s }
+        default: break
+        }
+        select(id)
+    }
+
+    // MARK: Commands that select
+
+    /// Opens a Today tab at the top of a space (this window's by default) and, in the foreground, selects it
+    /// when that space is the one on screen.
+    func openTab(_ input: String, foreground: Bool = true, in spaceID: UUID? = nil) {
+        let target = spaceID ?? currentSpace.id
+        let item = store.insertTab(url: input.resolvedURL, in: target)
+        if foreground && target == selectedSpaceID { select(item.id) }
+    }
+
+    func navigateSelected(to input: String) {
+        guard let id = selectedItemID else { return openTab(input) }
+        store.navigate(id, to: input.resolvedURL)
+    }
+
+    func closeSelected() { selectedItemID.map(store.close) }
+
+    @discardableResult
+    func newFolder(containing tab: UUID? = nil) -> UUID {
+        store.newFolder(containing: tab, in: currentSpace.id)
+    }
+
+    func newSpace() {
+        store.addSpace()
+        selectSpace(at: store.state.spaces.count - 1)
+    }
+
+    /// Closes this space's Today tabs except the ones any window has selected.
+    func clearToday() { store.clearToday(in: currentSpace.id) }
+
+    func reopenClosedTab() {
+        guard let last = store.state.archive.first else { return }
+        restore(last)
+    }
+
+    func restore(_ archived: ArchivedTab) {
+        store.state.archive.removeAll { $0.id == archived.id }
+        openTab(archived.url, in: archived.spaceID)
+    }
+
+    // MARK: Store callbacks
+
+    /// `id` left the shared model (or was reset); drop it from this window's selection.
+    func itemGone(_ id: UUID, replacement: UUID?) {
+        for (space, item) in selectedItemBySpace where item == id {
+            if space == selectedSpaceID {
+                select(replacement)
+            } else {
+                selectedItemBySpace[space] = nil
+            }
+        }
+    }
+
+    func spaceGone(_ id: UUID) {
+        selectedItemBySpace[id] = nil
+        guard selectedSpaceID == id else { return }
+        let fallback = store.state.spaces.first?.id ?? id
+        selectedSpaceID = fallback
+        mirrorToState()
+        onShowTab?(selectedItemID.flatMap(store.tabFor))
+    }
+
+    // MARK: Persistence mirror
+
+    /// The first window's selection is what State.json keeps.
+    private func mirrorToState() {
+        guard isPrimary else { return }
+        store.state.selectedSpaceID = selectedSpaceID
+        for i in store.state.spaces.indices {
+            store.state.spaces[i].selectedItemID = selectedItemBySpace[store.state.spaces[i].id]
+        }
+    }
+}
+
+// MARK: - SwiftUI
+
+extension BrowserStore {
+    /// Folders in a space's pinned area, nested ones included.
+    func folders(in space: Space) -> [SidebarItem] {
+        func collect(_ items: [SidebarItem]) -> [SidebarItem] {
+            items.flatMap { item -> [SidebarItem] in
+                guard case .folder(let f) = item.kind else { return [] }
+                return [item] + collect(f.children)
+            }
+        }
+        return collect(space.pinned)
+    }
+}

@@ -3,7 +3,16 @@ import BrickEngine
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = BrowserStore()
-    private var main: MainWindowController!
+    private var controllers: [MainWindowController] = []
+    /// The key main window's controller (a command bar panel counts as its parent), else the window the
+    /// store last saw become key, else any.
+    private var main: MainWindowController? {
+        if let key = NSApp.keyWindow,
+           let c = controllers.first(where: { $0.window === key || $0.window === key.parent }) { return c }
+        if let active = store.activeSession, let c = controllers.first(where: { $0.session === active }) { return c }
+        return controllers.first
+    }
+    private var session: WindowSession? { main?.session }
     private var littleWindows: [LittleWindowController] = []
     private var archiveTimer: Timer?
     private var terminating = false
@@ -18,11 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
-        main = MainWindowController(store: store)
-        main.commandBar.actionsProvider = { [weak self] in self?.commandActions() ?? [] }
-        main.showWindow(nil)
-        main.window?.makeKeyAndOrderFront(nil)
-        main.restoreSelection()
+        makeMainWindow(primary: true)
         NSApp.activate(ignoringOtherApps: true)
         installShortcutMonitor()
 
@@ -36,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Links clicked in other apps (once Brick is the default browser).
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard main != nil else { pendingURLs += urls; return }
+        guard !controllers.isEmpty else { pendingURLs += urls; return }
         urls.forEach(openExternal)
     }
 
@@ -48,8 +53,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { main.window?.makeKeyAndOrderFront(nil) }
+        if !flag {
+            if let c = main { c.window?.makeKeyAndOrderFront(nil) } else { makeMainWindow(primary: true) }
+        }
         return true
+    }
+
+    /// Opens a main window with its own session. The first one (or one reopened after all were closed) restores
+    /// the persisted selection; later ones start on the key window's space with nothing selected.
+    @discardableResult
+    private func makeMainWindow(primary: Bool) -> MainWindowController {
+        let session = WindowSession(store: store, copying: primary ? nil : self.session)
+        let controller = MainWindowController(store: store, session: session, primary: primary)
+        controller.commandBar.actionsProvider = { [weak self] in self?.commandActions() ?? [] }
+        controller.onClose = { [weak self] c in self?.controllers.removeAll { $0 === c } }
+        if !primary, let frame = main?.window?.frame {
+            controller.window?.setFrame(frame.offsetBy(dx: 28, dy: -28), display: false)
+        }
+        controllers.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.restoreSelection()
+        store.activeSession = session
+        return controller
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -83,60 +109,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("Pin / Unpin Tab", "pin", "⌘D") { [self] in togglePin(nil) },
             action("New Space", "plus.square.on.square", "⌘⇧N") { [self] in newSpace(nil) },
             action("New Folder", "folder.badge.plus") { [self] in newFolder(nil) },
-            action("Clear Today", "trash") { [self] in store.clearToday() },
+            action("Clear Today", "trash") { [self] in session?.clearToday() },
             action("Toggle Ad Blocker on This Site", "shield.lefthalf.filled") { [self] in
-                guard let id = store.selectedItemID,
+                guard let id = session?.selectedItemID,
                       let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
                 let host = url.displayHost
                 store.adblock.setEnabled(!store.adblock.isEnabled(for: host), for: host)
-                store.selectedTab?.reload()
+                session?.selectedTab?.reload()
             },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
         ]
         for (i, space) in store.state.spaces.enumerated() {
             list.append(action("Switch to \(space.name)", "square.stack", i < 9 ? "⌃\(i + 1)" : nil) { [self] in
-                store.selectSpace(at: i)
+                session?.selectSpace(at: i)
             })
         }
         return list
     }
 
-    @objc func newTab(_ sender: Any?) { main.openCommandBar(editingCurrentURL: false) }
-    @objc func openLocation(_ sender: Any?) { main.openCommandBar(editingCurrentURL: true) }
+    @objc func newWindow(_ sender: Any?) { makeMainWindow(primary: false) }
+    @objc func closeWindow(_ sender: Any?) { main?.window?.performClose(nil) }
+    @objc func newTab(_ sender: Any?) { main?.openCommandBar(editingCurrentURL: false) }
+    @objc func openLocation(_ sender: Any?) { main?.openCommandBar(editingCurrentURL: true) }
     @objc func closeTab(_ sender: Any?) {
-        if let key = NSApp.keyWindow, key !== main.window, !(key is CommandPanel) { key.performClose(nil); return }
-        store.closeSelected()
+        if let key = NSApp.keyWindow, key !== main?.window, !(key is CommandPanel) { key.performClose(nil); return }
+        session?.closeSelected()
     }
-    @objc func newSpace(_ sender: Any?) { store.newSpace() }
-    @objc func newFolder(_ sender: Any?) { store.newFolder() }
-    @objc func toggleSidebar(_ sender: Any?) { main.toggleSidebar() }
-    @objc func find(_ sender: Any?) { main.openFind() }
-    @objc func findNext(_ sender: Any?) { main.findStep(forward: true) }
-    @objc func findPrevious(_ sender: Any?) { main.findStep(forward: false) }
-    @objc func reloadPage(_ sender: Any?) { store.selectedTab?.reload() }
-    @objc func goBack(_ sender: Any?) { store.selectedTab?.goBack() }
-    @objc func goForward(_ sender: Any?) { store.selectedTab?.goForward() }
+    @objc func newSpace(_ sender: Any?) { session?.newSpace() }
+    @objc func newFolder(_ sender: Any?) { session?.newFolder() }
+    @objc func toggleSidebar(_ sender: Any?) { main?.toggleSidebar() }
+    @objc func find(_ sender: Any?) { main?.openFind() }
+    @objc func findNext(_ sender: Any?) { main?.findStep(forward: true) }
+    @objc func findPrevious(_ sender: Any?) { main?.findStep(forward: false) }
+    @objc func reloadPage(_ sender: Any?) { session?.selectedTab?.reload() }
+    @objc func goBack(_ sender: Any?) { session?.selectedTab?.goBack() }
+    @objc func goForward(_ sender: Any?) { session?.selectedTab?.goForward() }
     @objc func zoomIn(_ sender: Any?) { adjustZoom(+0.5) }
     @objc func zoomOut(_ sender: Any?) { adjustZoom(-0.5) }
-    @objc func actualSize(_ sender: Any?) { store.selectedTab?.setZoomLevel(0) }
-    @objc func devTools(_ sender: Any?) { store.selectedTab?.showDevTools() }
-    @objc func togglePin(_ sender: Any?) { store.selectedItemID.map(store.togglePin) }
-    @objc func nextTab(_ sender: Any?) { store.selectAdjacentTab(+1) }
-    @objc func reopenClosedTab(_ sender: Any?) { store.reopenClosedTab() }
-    @objc func hardReload(_ sender: Any?) { store.selectedTab?.reloadIgnoringCache() }
-    @objc func selectPinnedTab(_ sender: NSMenuItem) { store.selectPinned(at: sender.tag) }
-    @objc func nextSpace(_ sender: Any?) { store.selectAdjacentSpace(+1) }
-    @objc func previousSpace(_ sender: Any?) { store.selectAdjacentSpace(-1) }
+    @objc func actualSize(_ sender: Any?) { session?.selectedTab?.setZoomLevel(0) }
+    @objc func devTools(_ sender: Any?) { session?.selectedTab?.showDevTools() }
+    @objc func togglePin(_ sender: Any?) { session?.selectedItemID.map(store.togglePin) }
+    @objc func nextTab(_ sender: Any?) { session?.selectAdjacentTab(+1) }
+    @objc func reopenClosedTab(_ sender: Any?) { session?.reopenClosedTab() }
+    @objc func hardReload(_ sender: Any?) { session?.selectedTab?.reloadIgnoringCache() }
+    @objc func selectPinnedTab(_ sender: NSMenuItem) { session?.selectPinned(at: sender.tag) }
+    @objc func nextSpace(_ sender: Any?) { session?.selectAdjacentSpace(+1) }
+    @objc func previousSpace(_ sender: Any?) { session?.selectAdjacentSpace(-1) }
     @objc func copyURLAsMarkdown(_ sender: Any?) {
-        guard let id = store.selectedItemID,
+        guard let id = session?.selectedItemID,
               let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
         let title = (store.live[id]?.title ?? store.item(id)?.title ?? url)
             .replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("[\(title)](\(url))", forType: .string)
     }
-    @objc func previousTab(_ sender: Any?) { store.selectAdjacentTab(-1) }
+    @objc func previousTab(_ sender: Any?) { session?.selectAdjacentTab(-1) }
     /// Chromium's view sees key equivalents before the menu does and can swallow
     /// chords like ⌘⇧C. Offer ⌘-chords to the main menu first so Brick's own
     /// shortcuts work while a page has focus. Plain editing chords (⌘C/V/X/A/Z)
@@ -158,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func copyURL(_ sender: Any?) {
-        guard let id = store.selectedItemID,
+        guard let id = session?.selectedItemID,
               let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
@@ -173,10 +201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if alert.runModal() == .alertFirstButtonReturn { HistoryStore.shared.clear() }
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
-    @objc func selectSpace(_ sender: NSMenuItem) { store.selectSpace(at: sender.tag) }
+    @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
 
     private func adjustZoom(_ delta: Double) {
-        guard let tab = store.selectedTab else { return }
+        guard let tab = session?.selectedTab else { return }
         tab.setZoomLevel(tab.zoomLevel() + delta)
     }
 
@@ -211,12 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Quit Brick", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("File", [
+            item("New Window", #selector(newWindow), "n", target: self),
             item("New Tab", #selector(newTab), "t", target: self),
             item("Open Location…", #selector(openLocation), "l", target: self),
             item("New Space", #selector(newSpace), "n", [.command, .shift], target: self),
             item("New Folder", #selector(newFolder), "", target: self),
             .separator(),
             item("Close Tab", #selector(closeTab), "w", target: self),
+            item("Close Window", #selector(closeWindow), "w", [.command, .shift], target: self),
             item("Reopen Closed Tab", #selector(reopenClosedTab), "t", [.command, .shift], target: self),
         ])
         submenu("Edit", [
