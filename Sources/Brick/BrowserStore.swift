@@ -462,12 +462,14 @@ extension BrowserStore: BKTabDelegate {
     func tab(_ tab: BKTab, didChangeTitle title: String) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].title = title
+        if persistent, let url = live[id]?.url { HistoryStore.shared.updateTitle(url: url, title: title) }
         if case .today = location(of: id) { mutateItem(id) { $0.title = title } }
     }
 
     func tab(_ tab: BKTab, didChangeURL url: String) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].url = url
+        if persistent { HistoryStore.shared.record(url: url, title: live[id]?.title) }
         mutateItem(id) { item in
             if case .tab(var data) = item.kind, data.currentURL != url {
                 data.currentURL = url

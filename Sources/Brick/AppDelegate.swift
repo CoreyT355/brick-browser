@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !terminating {
             terminating = true
+            HistoryStore.shared.flush()
             archiveTimer?.invalidate()
             littleWindows.forEach { $0.window?.close() }
             store.closeAll { BKEngine.quitMessageLoop() }
@@ -127,6 +128,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
+    }
+    @objc func clearHistory(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Clear browsing history?"
+        alert.informativeText = "Every page in your history is removed. Pinned tabs, favorites and the archive stay."
+        alert.addButton(withTitle: "Clear History")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        if alert.runModal() == .alertFirstButtonReturn { HistoryStore.shared.clear() }
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
     @objc func selectSpace(_ sender: NSMenuItem) { store.selectSpace(at: sender.tag) }
@@ -205,6 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         submenu("History", [
             item("Back", #selector(goBack), "[", target: self),
             item("Forward", #selector(goForward), "]", target: self),
+            .separator(),
+            item("Clear History…", #selector(clearHistory), "", target: self),
         ])
         submenu("Tabs", [
             item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),
