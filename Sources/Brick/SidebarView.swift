@@ -359,22 +359,19 @@ struct SidebarRow: View {
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
             guard let loc = store.location(of: item.id) else { return false }
-            for id in ids.compactMap(UUID.init) { store.move(id, to: loc, folder: item.id) }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                for id in ids.compactMap(UUID.init) { store.move(id, to: loc, folder: item.id) }
+            }
             return true
         }
         .contextMenu { ItemMenu(store: store, item: item, onRename: onRename) }
 
-        if folder.isExpanded {
+        Collapsible(isExpanded: folder.isExpanded) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(folder.children) { child in
                     SidebarRow(store: store, item: child, depth: depth + 1, onRename: onRename)
                 }
             }
-            .transition(.opacity.combined(with: .move(edge: .top)))
-        } else if let selected = store.selectedItemID,
-                  let active = [item].allTabs.first(where: { $0.id == selected }) {
-            // Collapsed folders still show the tab you're on, as in Arc.
-            SidebarRow(store: store, item: active, depth: depth + 1, onRename: onRename)
         }
     }
 
@@ -430,7 +427,9 @@ struct ItemMenu: View {
             }
         }
         if case .folder(let f) = item.kind {
-            Button(f.isExpanded ? "Collapse Folder" : "Expand Folder") { store.toggleFolder(item.id) }
+            Button(f.isExpanded ? "Collapse Folder" : "Expand Folder") {
+                withAnimation(.easeInOut(duration: 0.2)) { store.toggleFolder(item.id) }
+            }
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()
@@ -577,6 +576,33 @@ struct HoverHighlight: ViewModifier {
 extension View {
     func hoverHighlight(radius: CGFloat = 8, enabled: Bool = true) -> some View {
         modifier(HoverHighlight(radius: radius, enabled: enabled))
+    }
+}
+
+/// Shows content at full height when expanded and at zero height when not, animating
+/// when isExpanded changes inside withAnimation.
+struct Collapsible<Content: View>: View {
+    let isExpanded: Bool
+    let content: () -> Content
+
+    init(isExpanded: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.isExpanded = isExpanded
+        self.content = content
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                content()
+                    .frame(height: isExpanded ? nil : 0)
+                    .opacity(isExpanded ? 1 : 0)
+                    .clipped()
+            }
+            .frame(height: isExpanded ? geo.size.height : 0)
+            .opacity(isExpanded ? 1 : 0)
+        }
+        .frame(height: isExpanded ? nil : 0)
+        .opacity(isExpanded ? 1 : 0)
     }
 }
 
