@@ -514,7 +514,12 @@ final class RootView: NSView {
             let t = min(1, (now - a.start) / animationDuration)
             let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2  // ease in-out
             sidebarProgress = a.from + (a.to - a.from) * CGFloat(eased)
-            if t >= 1 { animation = nil } else { sidebarDone = false }
+            if t >= 1 {
+                animation = nil
+                pinningFromReveal = false
+            } else {
+                sidebarDone = false
+            }
         }
 
         // Reveal animation with direction-dependent duration and easing
