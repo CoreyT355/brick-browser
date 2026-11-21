@@ -436,6 +436,73 @@ final class BrowserStore: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Import
+
+    struct ImportResult { var imported = 0; var skippedDuplicates = 0
+        var message: String {
+            "Imported \(imported) tab\(imported == 1 ? "" : "s")" + (skippedDuplicates > 0 ? ", skipped \(skippedDuplicates) duplicate\(skippedDuplicates == 1 ? "" : "s")" : "")
+        }
+    }
+
+    enum ImportDestination {
+        case newSpace(name: String)
+        case folder(in: UUID, name: String)
+    }
+
+    /// Turns imported nodes into dormant sidebar items, dropping URLs in `seen` (and adding new ones to it).
+    private func sidebarItems(from nodes: [ImportNode], seen: inout Set<String>, result: inout ImportResult) -> [SidebarItem] {
+        var items: [SidebarItem] = []
+        for node in nodes {
+            if let url = node.url {
+                if seen.insert(url).inserted {
+                    items.append(.tab(url, title: node.title))
+                    result.imported += 1
+                } else {
+                    result.skippedDuplicates += 1
+                }
+            } else {
+                let children = sidebarItems(from: node.children, seen: &seen, result: &result)
+                if !children.isEmpty { items.append(.folder(node.title, children: children)) }
+            }
+        }
+        return items
+    }
+
+    /// Arc import: one new space per Arc space (pinned tree), favorites added to the global favorites.
+    func importSpaces(_ spaces: [ImportedSpace]) -> ImportResult {
+        var result = ImportResult()
+        var seenFavorites = Set(state.favorites.allTabs.compactMap { $0.tabData?.savedURL })
+        let icons = ["✨", "🎨", "📚", "🧪", "🎧", "🌱"]
+        for imported in spaces {
+            var seen = Set<String>()
+            let pinned = sidebarItems(from: imported.pinned, seen: &seen, result: &result)
+            let theme = SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
+            state.spaces.append(Space(name: imported.name, icon: icons[state.spaces.count % icons.count], theme: theme, pinned: pinned))
+            let favorites = sidebarItems(from: imported.favorites, seen: &seenFavorites, result: &result)
+            state.favorites.append(contentsOf: favorites)
+        }
+        return result
+    }
+
+    /// Bookmarks import: a new space, or a folder at the end of a space's pinned area. URLs already pinned in the
+    /// destination space are skipped.
+    func importNodes(_ nodes: [ImportNode], into destination: ImportDestination) -> ImportResult {
+        var result = ImportResult()
+        switch destination {
+        case .newSpace(let name):
+            var seen = Set<String>()
+            let pinned = sidebarItems(from: nodes, seen: &seen, result: &result)
+            let theme = SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
+            state.spaces.append(Space(name: name, icon: "📥", theme: theme, pinned: pinned))
+        case .folder(let spaceID, let name):
+            guard let i = state.spaces.firstIndex(where: { $0.id == spaceID }) else { return result }
+            var seen = Set(state.spaces[i].pinned.allTabs.compactMap { $0.tabData?.savedURL })
+            let items = sidebarItems(from: nodes, seen: &seen, result: &result)
+            if !items.isEmpty { state.spaces[i].pinned.append(.folder(name, children: items)) }
+        }
+        return result
+    }
+
     // MARK: Sync
 
     /// Set while a synced change is being applied, so the sync service doesn't treat it as a local edit.

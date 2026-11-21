@@ -1,0 +1,23 @@
+{
+  "checksum": "x",
+  "roots": {
+    "bookmark_bar": {
+      "type": "folder", "name": "Bookmarks bar",
+      "children": [
+        {"type": "url", "name": "Example", "url": "https://example.com/"},
+        {"type": "url", "name": "Danger", "url": "javascript:alert(1)"},
+        {"type": "folder", "name": "Reading", "children": [
+          {"type": "url", "name": "Article one", "url": "https://example.org/one"},
+          {"type": "url", "name": "Article two", "url": "https://example.org/two"}
+        ]},
+        {"type": "url", "name": "News", "url": "https://news.example.net/"}
+      ]
+    },
+    "other": {
+      "type": "folder", "name": "Other bookmarks",
+      "children": [{"type": "url", "name": "Misc", "url": "http://misc.example.com/"}]
+    },
+    "synced": {"type": "folder", "name": "Mobile bookmarks", "children": []}
+  },
+  "version": 1
+}

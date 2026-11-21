@@ -180,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newSpace(_ sender: Any?) { session?.newSpace() }
     @objc func newFolder(_ sender: Any?) { session?.newFolder() }
     @objc func toggleSidebar(_ sender: Any?) { main?.toggleSidebar() }
+    @objc func importData(_ sender: Any?) {
+        ImportWindowController.show(store: store) { [weak self] in self?.session?.currentSpace.id }
+    }
     @objc func newNote(_ sender: Any?) { session?.newNote() }
     @objc func newEasel(_ sender: Any?) { session?.newEasel() }
     @objc func capture(_ sender: Any?) { main?.startCapture() }
@@ -296,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Open Location…", #selector(openLocation), "l", target: self),
             item("New Private Window", #selector(newPrivateWindow), "n", [.command, .shift], target: self),
             item("Capture", #selector(capture), "2", [.command, .shift], target: self),
+            item("Import…", #selector(importData), "", target: self),
             item("New Space", #selector(newSpace), "n", [.control, .command], target: self),
             item("New Folder", #selector(newFolder), "", target: self),
             .separator(),

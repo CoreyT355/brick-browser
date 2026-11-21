@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "sidebar": {
+    "containers": [
+      {
+        "global": {},
+        "topAppsContainerIDs": [{"default": true}, "top-container", {"custom": {"_0": {"containerID": "x"}}}],
+        "items": [
+          "top-container",
+          {"id": "top-container", "title": null, "data": {"itemContainer": {}}, "childrenIds": ["fav-mail", "fav-cal"]},
+          "fav-mail",
+          {"id": "fav-mail", "parentID": "top-container", "title": "Mail", "data": {"tab": {"savedURL": "https://mail.google.com/", "savedTitle": "Mail"}}, "childrenIds": []},
+          "fav-cal",
+          {"id": "fav-cal", "parentID": "top-container", "title": null, "data": {"tab": {"savedURL": "https://calendar.google.com/", "savedTitle": "Calendar"}}, "childrenIds": []}
+        ]
+      },
+      {
+        "spaces": [
+          "space-work",
+          {"id": "space-work", "title": "Work", "containerIDs": ["pinned", "work-pinned", "unpinned", "work-today"]},
+          "space-home",
+          {"id": "space-home", "title": "Home", "containerIDs": ["pinned", "home-pinned", "unpinned", "home-today"]}
+        ],
+        "items": [
+          "work-pinned",
+          {"id": "work-pinned", "title": null, "data": {"itemContainer": {}}, "childrenIds": ["folder-docs", "tab-loose"]},
+          "folder-docs",
+          {"id": "folder-docs", "parentID": "work-pinned", "title": "Docs", "data": {"list": {}}, "childrenIds": ["tab-a", "tab-b", "tab-c"]},
+          "tab-a",
+          {"id": "tab-a", "parentID": "folder-docs", "title": "Spec", "data": {"tab": {"savedURL": "https://example.com/spec", "savedTitle": "Spec"}}, "childrenIds": []},
+          "tab-b",
+          {"id": "tab-b", "parentID": "folder-docs", "title": null, "data": {"tab": {"savedURL": "https://example.com/plan", "savedTitle": "Plan"}}, "childrenIds": []},
+          "tab-c",
+          {"id": "tab-c", "parentID": "folder-docs", "title": "Notes", "data": {"tab": {"savedURL": "https://example.org/notes"}}, "childrenIds": []},
+          "tab-loose",
+          {"id": "tab-loose", "parentID": "work-pinned", "title": "Linear", "data": {"tab": {"savedURL": "https://linear.app/", "savedTitle": "Linear"}}, "childrenIds": []},
+          "work-today",
+          {"id": "work-today", "title": null, "data": {"itemContainer": {}}, "childrenIds": ["tab-today"]},
+          "tab-today",
+          {"id": "tab-today", "parentID": "work-today", "title": "Today only", "data": {"tab": {"savedURL": "https://today.example.com/", "savedTitle": "Today only"}}, "childrenIds": []},
+          "home-pinned",
+          {"id": "home-pinned", "title": null, "data": {"itemContainer": {}}, "childrenIds": ["tab-home", "tab-broken", "tab-missing"]},
+          "tab-home",
+          {"id": "tab-home", "parentID": "home-pinned", "title": "Recipes", "data": {"tab": {"savedURL": "https://recipes.example.com/", "savedTitle": "Recipes"}}, "childrenIds": []},
+          "tab-broken",
+          {"id": "tab-broken", "parentID": "home-pinned", "data": "this is not an object"},
+          "home-today",
+          {"id": "home-today", "title": null, "data": {"itemContainer": {}}, "childrenIds": []},
+          "garbage-entry",
+          42
+        ]
+      }
+    ]
+  }
+}
