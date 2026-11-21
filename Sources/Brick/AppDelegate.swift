@@ -62,11 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens a main window with its own session. The first one (or one reopened after all were closed) restores
     /// the persisted selection; later ones start on the key window's space with nothing selected.
     @discardableResult
-    private func makeMainWindow(primary: Bool) -> MainWindowController {
-        let session = WindowSession(store: store, copying: primary ? nil : self.session)
-        let controller = MainWindowController(store: store, session: session, primary: primary)
+    private func makeMainWindow(primary: Bool, privateStore: BrowserStore? = nil) -> MainWindowController {
+        let windowStore = privateStore ?? store
+        let session = WindowSession(store: windowStore, copying: primary || privateStore != nil ? nil : self.session)
+        let controller = MainWindowController(store: windowStore, session: session, primary: primary)
         controller.commandBar.actionsProvider = { [weak self] in self?.commandActions() ?? [] }
-        controller.onClose = { [weak self] c in self?.controllers.removeAll { $0 === c } }
+        controller.onClose = { [weak self] c in
+            self?.controllers.removeAll { $0 === c }
+            c.store.shutdownPrivate()
+        }
         if !primary, let frame = main?.window?.frame {
             controller.window?.setFrame(frame.offsetBy(dx: 28, dy: -28), display: false)
         }
@@ -74,7 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         controller.restoreSelection()
-        store.activeSession = session
+        windowStore.activeSession = session
+        if privateStore == nil { store.activeSession = session }
         return controller
     }
 
@@ -107,7 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("Hard Reload", "arrow.clockwise", "⌘⇧R") { [self] in hardReload(nil) },
             action("Toggle Sidebar", "sidebar.left", "⌘S") { [self] in toggleSidebar(nil) },
             action("Pin / Unpin Tab", "pin", "⌘D") { [self] in togglePin(nil) },
-            action("New Space", "plus.square.on.square", "⌘⇧N") { [self] in newSpace(nil) },
+            action("New Space", "plus.square.on.square", "⌃⌘N") { [self] in newSpace(nil) },
+            action("New Private Window", "theatermasks", "⌘⇧N") { [self] in newPrivateWindow(nil) },
             action("New Folder", "folder.badge.plus") { [self] in newFolder(nil) },
             action("Clear Today", "trash") { [self] in session?.clearToday() },
             action("Toggle Ad Blocker on This Site", "shield.lefthalf.filled") { [self] in
@@ -129,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func newWindow(_ sender: Any?) { makeMainWindow(primary: false) }
+    @objc func newPrivateWindow(_ sender: Any?) { makeMainWindow(primary: false, privateStore: BrowserStore.makePrivate()) }
     @objc func closeWindow(_ sender: Any?) { main?.window?.performClose(nil) }
     @objc func newTab(_ sender: Any?) { main?.openCommandBar(editingCurrentURL: false) }
     @objc func openLocation(_ sender: Any?) { main?.openCommandBar(editingCurrentURL: true) }
@@ -242,7 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Window", #selector(newWindow), "n", target: self),
             item("New Tab", #selector(newTab), "t", target: self),
             item("Open Location…", #selector(openLocation), "l", target: self),
-            item("New Space", #selector(newSpace), "n", [.command, .shift], target: self),
+            item("New Private Window", #selector(newPrivateWindow), "n", [.command, .shift], target: self),
+            item("New Space", #selector(newSpace), "n", [.control, .command], target: self),
             item("New Folder", #selector(newFolder), "", target: self),
             .separator(),
             item("Close Tab", #selector(closeTab), "w", target: self),

@@ -17,6 +17,9 @@ struct SpaceTheme: Codable, Hashable {
     /// Slate before the contrast audit; saved Spaces using it are upgraded on load.
     static let legacySlate = SpaceTheme(top: RGB(r: 0.40, g: 0.42, b: 0.50), bottom: RGB(r: 0.22, g: 0.23, b: 0.30))
 
+    /// Private windows: fixed and dark.
+    static let privateTheme = SpaceTheme(top: RGB(r: 0.17, g: 0.16, b: 0.22), bottom: RGB(r: 0.08, g: 0.07, b: 0.12))
+
     static let presets: [SpaceTheme] = [
         SpaceTheme(top: RGB(r: 0.55, g: 0.62, b: 0.98), bottom: RGB(r: 0.78, g: 0.58, b: 0.95)),
         SpaceTheme(top: RGB(r: 0.98, g: 0.70, b: 0.52), bottom: RGB(r: 0.96, g: 0.50, b: 0.60)),

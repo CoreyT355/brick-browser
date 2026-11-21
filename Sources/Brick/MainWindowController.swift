@@ -47,6 +47,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 640, height: 400)
         if primary { window.setFrameAutosaveName("BrickMainWindow") }
         window.tabbingMode = .disallowed
+        if store.isPrivate { window.title = "Private" }
         super.init(window: window)
         window.delegate = self
         window.acceptsMouseMovedEvents = true

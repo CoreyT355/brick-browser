@@ -181,10 +181,14 @@ struct SidebarView: View {
 
     private var spaceHeader: some View {
         HStack(spacing: 6) {
-            Text(space.icon)
+            if store.isPrivate {
+                Image(systemName: "theatermasks.fill")
+            } else {
+                Text(space.icon)
+            }
             Text(space.name).font(.headline).foregroundStyle(palette.primary)
             Spacer()
-            if hoveringHeader {
+            if hoveringHeader && !store.isPrivate {
                 IconButton("folder.badge.plus") { session.newFolder() }
                     .help("New Folder")
             }
@@ -193,13 +197,15 @@ struct SidebarView: View {
         .frame(minHeight: 22)
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
-        .onTapGesture(count: 2) { editingSpaceID = space.id }
+        .onTapGesture(count: 2) { if !store.isPrivate { editingSpaceID = space.id } }
         .contextMenu {
-            Button("Edit Space…") { editingSpaceID = space.id }
-            Button("New Folder") { session.newFolder() }
-            Divider()
-            Button("Delete Space", role: .destructive) { store.deleteSpace(space.id) }
-                .disabled(store.state.spaces.count < 2)
+            if !store.isPrivate {
+                Button("Edit Space…") { editingSpaceID = space.id }
+                Button("New Folder") { session.newFolder() }
+                Divider()
+                Button("Delete Space", role: .destructive) { store.deleteSpace(space.id) }
+                    .disabled(store.state.spaces.count < 2)
+            }
         }
         .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
     }
@@ -233,7 +239,7 @@ struct SidebarView: View {
             IconButton("archivebox") { showArchive.toggle() }
                 .popover(isPresented: $showArchive) { ArchiveView(store: store, session: session) }
             Spacer()
-            ForEach(Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
+            ForEach(store.isPrivate ? [] : Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
                 let active = s.id == space.id
                 Button { session.selectSpace(at: i) } label: {
                     Text(s.icon)
@@ -249,7 +255,7 @@ struct SidebarView: View {
                 .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
             Spacer()
-            IconButton("plus") { session.newSpace() }
+            if !store.isPrivate { IconButton("plus") { session.newSpace() } }
         }
     }
 
@@ -442,14 +448,14 @@ struct ItemMenu: View {
             case .pinned: Button("Unpin Tab") { store.togglePin(item.id) }
             default: EmptyView()
             }
-            if store.location(of: item.id) != .favorites {
+            if store.location(of: item.id) != .favorites && !store.isPrivate {
                 Button("Add to Favorites") { store.addToFavorites(item.id) }
             }
             Button("Copy URL") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(store.live[item.id]?.url ?? data.url, forType: .string)
             }
-            if store.location(of: item.id) != .favorites {
+            if store.location(of: item.id) != .favorites && !store.isPrivate {
                 Menu("Move to Folder") {
                     ForEach(store.folders(in: session.currentSpace)) { folder in
                         Button(folder.title) {
@@ -460,9 +466,11 @@ struct ItemMenu: View {
                     Button("New Folder…") { session.newFolder(containing: item.id) }
                 }
             }
-            Menu("Move to Space") {
-                ForEach(store.state.spaces) { s in
-                    Button("\(s.icon) \(s.name)") { store.move(item.id, to: .today(s.id), index: 0) }
+            if !store.isPrivate {
+                Menu("Move to Space") {
+                    ForEach(store.state.spaces) { s in
+                        Button("\(s.icon) \(s.name)") { store.move(item.id, to: .today(s.id), index: 0) }
+                    }
                 }
             }
             if store.isLoaded(item.id) {

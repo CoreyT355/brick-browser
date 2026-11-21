@@ -27,7 +27,12 @@ enum ItemLocation: Equatable {
 final class BrowserStore: NSObject, ObservableObject {
     @Published var state: BrickState { didSet { scheduleSave() } }
     @Published private(set) var live: [UUID: LiveTabState] = [:]
-    let adblock = AdblockService()
+    /// One blocker for the whole app: private windows' stores share it.
+    private static let sharedAdblock = AdblockService()
+    let adblock = BrowserStore.sharedAdblock
+    /// Private windows: in memory, never saved, one ephemeral profile for all their tabs.
+    private(set) var isPrivate = false
+    private var profile = BKProfile.default()
 
     /// One session per main window (see WindowSession.swift). Weakly held; the windows own them.
     private struct WeakSession { weak var session: WindowSession? }
@@ -70,6 +75,21 @@ final class BrowserStore: NSObject, ObservableObject {
             state = .initial()
         }
         super.init()
+    }
+
+    /// An in-memory store for a private window, using one ephemeral profile for all its tabs.
+    static func makePrivate() -> BrowserStore {
+        let space = Space(name: "Private", icon: "🕶", theme: SpaceTheme.privateTheme)
+        let store = BrowserStore(previewState: BrickState(favorites: [], spaces: [space], selectedSpaceID: space.id))
+        store.isPrivate = true
+        store.profile = BKProfile.ephemeral()
+        return store
+    }
+
+    /// Closes every browser of a private window; its profile goes with the store.
+    func shutdownPrivate() {
+        guard isPrivate else { return }
+        for id in Array(tabs.keys) { unload(id) }
     }
 
     // MARK: Persistence
@@ -165,7 +185,7 @@ final class BrowserStore: NSObject, ObservableObject {
     func tabFor(_ id: UUID) -> BKTab? {
         if let tab = tabs[id] { return tab }
         guard let data = item(id)?.tabData else { return nil }
-        let tab = BKTab(url: data.url, delegate: self)
+        let tab = BKTab(url: data.url, profile: profile, delegate: self)
         tabs[id] = tab
         idsByTab[ObjectIdentifier(tab)] = id
         return tab
