@@ -11,6 +11,7 @@ struct SidebarView: View {
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
     @State private var showArchive = false
+    @State private var hoveringHeader = false
 
     enum RenameTarget: Identifiable {
         case item(UUID), space(UUID)
@@ -26,6 +27,11 @@ struct SidebarView: View {
             .environment(\.colorScheme, palette.colorScheme)
             .foregroundStyle(palette.primary)
             .ignoresSafeArea(.container, edges: .top)  // the toolbar row sits at the very top, beside the traffic lights
+            .onChange(of: store.folderToRename) { _, id in
+                guard let id else { return }
+                store.folderToRename = nil
+                beginRename(.item(id))
+            }
     }
 
     private var content: some View {
@@ -70,6 +76,13 @@ struct SidebarView: View {
                     if space.pinned.isEmpty {
                         Text("Drag tabs here to pin them")
                             .font(.caption).foregroundStyle(palette.secondary).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
+                    } else {
+                        // Dropping here moves a tab out of its folder to the end of the pinned list.
+                        Color.clear.frame(height: 8).contentShape(Rectangle())
+                            .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
                     }
                     todayDivider
                     newTabRow
@@ -149,9 +162,15 @@ struct SidebarView: View {
             Text(space.icon)
             Text(space.name).font(.headline).foregroundStyle(palette.primary)
             Spacer()
+            if hoveringHeader {
+                IconButton("folder.badge.plus") { store.newFolder() }
+                    .help("New Folder")
+            }
         }
         .padding(.horizontal, 6)
+        .frame(minHeight: 22)
         .contentShape(Rectangle())
+        .onHover { hoveringHeader = $0 }
         .contextMenu {
             Button("Rename Space…") { beginRename(.space(space.id)) }
             Menu("Theme") {
@@ -304,18 +323,28 @@ struct SidebarRow: View {
 
     @ViewBuilder
     private func folderRows(_ folder: FolderData) -> some View {
-        HStack(spacing: 8) {
+        let count = [item].allTabs.count
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .rotationEffect(.degrees(folder.isExpanded ? 90 : 0))
+                .frame(width: 10)
+                .foregroundStyle(palette.secondary)
             Image(systemName: folder.isExpanded ? "folder" : "folder.fill").frame(width: 16)
                 .foregroundStyle(palette.icon)
             Text(item.title).lineLimit(1).foregroundStyle(palette.primary)
             Spacer()
+            if !folder.isExpanded && count > 0 {
+                Text("\(count)").font(.caption).foregroundStyle(palette.secondary)
+            }
         }
-        .padding(.leading, 8 + CGFloat(depth) * 14)
+        .padding(.leading, 4 + CGFloat(depth) * 14).padding(.trailing, 8)
         .frame(height: 30)
         .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? palette.hoverFill : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { store.toggleFolder(item.id) }
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { store.toggleFolder(item.id) } }
+        .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
             guard let loc = store.location(of: item.id) else { return false }
             for id in ids.compactMap(UUID.init) { store.move(id, to: loc, folder: item.id) }
@@ -324,25 +353,27 @@ struct SidebarRow: View {
         .contextMenu { ItemMenu(store: store, item: item, onRename: onRename) }
 
         if folder.isExpanded {
-            ForEach(folder.children) { child in
-                SidebarRow(store: store, item: child, depth: depth + 1, onRename: onRename)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(folder.children) { child in
+                    SidebarRow(store: store, item: child, depth: depth + 1, onRename: onRename)
+                }
             }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        } else if let selected = store.selectedItemID,
+                  let active = [item].allTabs.first(where: { $0.id == selected }) {
+            // Collapsed folders still show the tab you're on, as in Arc.
+            SidebarRow(store: store, item: active, depth: depth + 1, onRename: onRename)
         }
     }
 
-    /// Dropping onto a row inserts the dragged item just above it (same container).
+    /// Dropping onto a row inserts the dragged item just above it, in that row's own container
+    /// (the top level, or the folder it sits in).
     private func moveBefore(_ ids: [String]) {
-        guard let loc = store.location(of: item.id) else { return }
+        guard let container = store.container(of: item.id) else { return }
         for id in ids.compactMap(UUID.init) where id != item.id {
-            let siblings: [SidebarItem]
-            switch loc {
-            case .favorites: siblings = store.state.favorites
-            case .pinned(let s): siblings = store.state.spaces.first { $0.id == s }?.pinned ?? []
-            case .today(let s): siblings = store.state.spaces.first { $0.id == s }?.today ?? []
-            }
-            // Top-level reordering only; folders accept drops on their header.
-            let without = siblings.filter { $0.id != id }
-            store.move(id, to: loc, index: without.firstIndex { $0.id == item.id })
+            let without = container.items.filter { $0.id != id }
+            store.move(id, to: container.location, folder: container.parent,
+                       index: without.firstIndex { $0.id == item.id })
         }
     }
 }
@@ -366,6 +397,17 @@ struct ItemMenu: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(store.live[item.id]?.url ?? data.url, forType: .string)
             }
+            if store.location(of: item.id) != .favorites {
+                Menu("Move to Folder") {
+                    ForEach(store.foldersInCurrentSpace()) { folder in
+                        Button(folder.title) {
+                            store.move(item.id, to: .pinned(store.currentSpace.id), folder: folder.id)
+                        }
+                    }
+                    if !store.foldersInCurrentSpace().isEmpty { Divider() }
+                    Button("New Folder…") { store.newFolder(containing: item.id) }
+                }
+            }
             Menu("Move to Space") {
                 ForEach(store.state.spaces) { s in
                     Button("\(s.icon) \(s.name)") { store.move(item.id, to: .today(s.id), index: 0) }
@@ -374,6 +416,9 @@ struct ItemMenu: View {
             if store.isLoaded(item.id) {
                 Button("Unload Tab") { store.unload(item.id) }
             }
+        }
+        if case .folder(let f) = item.kind {
+            Button(f.isExpanded ? "Collapse Folder" : "Expand Folder") { store.toggleFolder(item.id) }
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()
@@ -388,6 +433,38 @@ struct ItemMenu: View {
 }
 
 extension BrowserStore {
+    /// Where an item sits: its top-level section, the folder directly holding it (nil at the top
+    /// level), and the items next to it (including itself), in order.
+    func container(of id: UUID) -> (location: ItemLocation, parent: UUID?, items: [SidebarItem])? {
+        func search(_ items: [SidebarItem], parent: UUID?) -> (UUID?, [SidebarItem])? {
+            if items.contains(where: { $0.id == id }) { return (parent, items) }
+            for item in items {
+                if case .folder(let f) = item.kind, let hit = search(f.children, parent: item.id) { return hit }
+            }
+            return nil
+        }
+        guard let location = location(of: id) else { return nil }
+        let roots: [SidebarItem]
+        switch location {
+        case .favorites: roots = state.favorites
+        case .pinned(let s): roots = state.spaces.first { $0.id == s }?.pinned ?? []
+        case .today(let s): roots = state.spaces.first { $0.id == s }?.today ?? []
+        }
+        guard let (parent, items) = search(roots, parent: nil) else { return nil }
+        return (location, parent, items)
+    }
+
+    /// Every folder in this space's pinned area, nested ones included.
+    func foldersInCurrentSpace() -> [SidebarItem] {
+        func collect(_ items: [SidebarItem]) -> [SidebarItem] {
+            items.flatMap { item -> [SidebarItem] in
+                guard case .folder(let f) = item.kind else { return [] }
+                return [item] + collect(f.children)
+            }
+        }
+        return collect(currentSpace.pinned)
+    }
+
     func deleteFolder(_ id: UUID) {
         guard let folder = item(id), folder.isFolder else { return }
         for child in [folder].allTabs { unload(child.id) }

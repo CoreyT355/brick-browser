@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.closeSelected()
     }
     @objc func newSpace(_ sender: Any?) { store.newSpace() }
+    @objc func newFolder(_ sender: Any?) { store.newFolder() }
     @objc func toggleSidebar(_ sender: Any?) { main.toggleSidebar() }
     @objc func find(_ sender: Any?) { main.openFind() }
     @objc func findNext(_ sender: Any?) { main.findStep(forward: true) }
@@ -166,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("New Tab", #selector(newTab), "t", target: self),
             item("Open Location…", #selector(openLocation), "l", target: self),
             item("New Space", #selector(newSpace), "n", [.command, .shift], target: self),
+            item("New Folder", #selector(newFolder), "", target: self),
             .separator(),
             item("Close Tab", #selector(closeTab), "w", target: self),
             item("Reopen Closed Tab", #selector(reopenClosedTab), "t", [.command, .shift], target: self),

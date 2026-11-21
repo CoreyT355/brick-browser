@@ -273,8 +273,18 @@ final class BrowserStore: NSObject, ObservableObject {
         state.favorites.append(moved)
     }
 
-    func newFolder() {
-        state.spaces[spaceIndex].pinned.append(.folder("New Folder"))
+    /// Set when a folder has just been created so the sidebar can prompt for its name.
+    @Published var folderToRename: UUID?
+
+    /// Creates a folder at the top of this space's pinned area (as Arc does), optionally
+    /// moving a tab into it, and asks the sidebar to name it.
+    @discardableResult
+    func newFolder(containing tab: UUID? = nil) -> UUID {
+        let folder = SidebarItem.folder("New Folder")
+        state.spaces[spaceIndex].pinned.insert(folder, at: 0)
+        if let tab { move(tab, to: .pinned(currentSpace.id), folder: folder.id) }
+        folderToRename = folder.id
+        return folder.id
     }
 
     func toggleFolder(_ id: UUID) {
@@ -296,6 +306,7 @@ final class BrowserStore: NSObject, ObservableObject {
             if let folder {
                 list.mutate(folder) { f in
                     if case .folder(var data) = f.kind {
+                        data.isExpanded = true  // show what was just dropped in
                         data.children.insert(moved, at: min(index ?? data.children.count, data.children.count))
                         f.kind = .folder(data)
                     }
