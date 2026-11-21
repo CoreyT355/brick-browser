@@ -22,7 +22,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
+        // Only the top bar moves the window (see installWindowDrag); dragging a tab must not.
+        window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 640, height: 400)
         window.setFrameAutosaveName("BrickMainWindow")
         window.tabbingMode = .disallowed
@@ -30,6 +31,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         buildViews()
         installGestures()
+        installWindowDrag()
         store.onShowTab = { [weak self] tab in self?.show(tab) }
     }
 
@@ -41,6 +43,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let lights = trafficLightGeometry()
         let toggleSize = SidebarToggleButton.size
         let toggleX = lights.maxX + 4
+        root.chromeHeight = lights.centerY * 2
         root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: toggleSize, height: toggleSize)
         root.sidebar = NSHostingView(rootView: SidebarView(
             store: store,
@@ -147,6 +150,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return (window.frame.height - frame.midY, frame.maxX)
     }
 
+    // MARK: Window dragging
+
+    private var dragMonitor: Any?
+
+    /// The window moves only when dragged by the top bar: the empty part of the sidebar's toolbar row
+    /// and the strip above the page. Everything else, tab rows included, is left alone.
+    private func installWindowDrag() {
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, self.startWindowDrag(event) else { return event }
+            return nil
+        }
+    }
+
+    private func startWindowDrag(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, !window.styleMask.contains(.fullScreen) else { return false }
+        let point = event.locationInWindow
+        let fromTop = root.bounds.height - point.y
+        let progress = root.sidebarProgress
+        let sidebarEdge = root.sidebarWidth * progress
+        let clearOfControls = root.toggleFrame.maxX + 2  // traffic lights and the toggle
+        let inBar: Bool
+        if point.x < sidebarEdge {
+            // Sidebar toolbar row: between the toggle and back/forward/reload (about 100pt wide).
+            inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
+        } else {
+            // The strip above the page (taller when the sidebar is collapsed).
+            let cardTop = root.inset + (34 - root.inset) * (1 - progress)
+            inBar = fromTop < cardTop && point.x > clearOfControls
+        }
+        guard inBar else { return false }
+        if event.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: event) }
+        return true
+    }
+
     // MARK: Trackpad gestures
 
     private var gestureMonitor: Any?
@@ -207,6 +244,8 @@ final class RootView: NSView {
     /// sidebar's own toolbar row carries the same button, in line with back/forward/reload.
     var sidebarToggle: NSView?
     var toggleFrame = NSRect(x: 78, y: 0, width: 28, height: 28)
+    /// Height of the top bar row (the traffic lights' row).
+    var chromeHeight: CGFloat = 32
 
     /// 1 = sidebar fully shown, 0 = hidden, in between while it animates.
     private(set) var sidebarProgress: CGFloat = 1

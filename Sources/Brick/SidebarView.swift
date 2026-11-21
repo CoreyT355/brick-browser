@@ -296,14 +296,21 @@ struct SidebarRow: View {
                 .lineLimit(1)
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(isSelected ? palette.selectedInk : palette.primary)
+                .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.6)  // asleep tabs read as dormant
             Spacer(minLength: 0)
             if live?.isLoading == true {
                 LoadingSpinner(color: isSelected ? palette.selectedInk : palette.icon)
             }
             if hovering {
-                Button { store.close(item.id) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.7) : palette.secondary)
+                // Open: a dash puts the tab to sleep (the row stays). Asleep: an X removes the row.
+                let open = store.isLoaded(item.id)
+                Button { open ? store.sleep(item.id) : store.removeFromList(item.id) } label: {
+                    Image(systemName: open ? "minus" : "xmark").font(.system(size: 10, weight: .bold))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.7) : palette.secondary)
+                .help(open ? "Close tab (keeps it in the sidebar)" : "Remove from sidebar")
             }
         }
         .padding(.leading, 8 + CGFloat(depth) * 14).padding(.trailing, 8)

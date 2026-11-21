@@ -245,6 +245,33 @@ final class BrowserStore: NSObject, ObservableObject {
         idsByTab[ObjectIdentifier(tab)] = nil
         live[id] = nil
         tab.close()
+        objectWillChange.send()  // rows show "open" vs "asleep" from `tabs`, which isn't published
+    }
+
+    /// The dash button: closes the page but keeps the row in the sidebar, asleep.
+    func sleep(_ id: UUID) {
+        let wasSelected = selectedItemID == id
+        let neighbor = neighborForClose(of: id)
+        unload(id)
+        if wasSelected { select(neighbor) }
+    }
+
+    /// The X button on a sleeping tab: takes it out of the sidebar. It stays in the archive.
+    func removeFromList(_ id: UUID) {
+        guard let item = item(id) else { return }
+        let neighbor = neighborForClose(of: id)
+        let spaceID: UUID
+        switch location(of: id) {
+        case .pinned(let s), .today(let s): spaceID = s
+        default: spaceID = currentSpace.id
+        }
+        unload(id)
+        if let data = item.tabData {
+            state.archive.insert(ArchivedTab(title: item.title, url: data.url, spaceID: spaceID), at: 0)
+            state.archive = Array(state.archive.prefix(500))
+        }
+        _ = removeItem(id)
+        if selectedItemID == id { select(neighbor) }
     }
 
     /// ⌘D. Moves a tab between Today and Pinned in its space.
