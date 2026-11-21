@@ -286,12 +286,29 @@ struct SidebarRow: View {
 
     private var isSelected: Bool { store.selectedItemID == item.id }
 
+    private var isPinnedHere: Bool {
+        if case .today = store.location(of: item.id) { return false }
+        return store.location(of: item.id) != nil
+    }
+
     private var tabRow: some View {
         let live = store.live[item.id]
         let title = live?.title ?? item.title
         return HStack(spacing: 8) {
-            Favicon(item: item, size: 16)
-                .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.7)
+            if hovering, isPinnedHere, let data = item.tabData,
+               isAwayFromPinnedURL(saved: data.savedURL, current: live?.url ?? data.currentURL) {
+                Button { store.returnToPinnedURL(item.id) } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: 11, weight: .semibold))
+                        .frame(width: 16, height: 16).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? palette.selectedInk : palette.icon)
+                .help("Back to pinned page")
+            } else {
+                Favicon(item: item, size: 16)
+                    .grayscale(store.isLoaded(item.id) || isSelected ? 0 : 1)
+                    .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.7)
+            }
             Text(title.isEmpty ? (item.tabData?.url.displayHost ?? "") : title)
                 .lineLimit(1)
                 .fontWeight(isSelected ? .medium : .regular)

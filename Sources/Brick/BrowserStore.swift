@@ -231,6 +231,17 @@ final class BrowserStore: NSObject, ObservableObject {
         if selectedItemID == id { select(neighbor) }
     }
 
+    /// Sends a pinned tab or favorite back to its pinned URL.
+    func returnToPinnedURL(_ id: UUID) {
+        guard let loc = location(of: id), let data = item(id)?.tabData else { return }
+        if case .today = loc { return }
+        if let tab = tabs[id] { tab.loadURL(data.savedURL) }
+        mutateItem(id) { item in
+            if case .tab(var d) = item.kind { d.currentURL = nil; item.kind = .tab(d) }
+        }
+        objectWillChange.send()
+    }
+
     private func neighborForClose(of id: UUID) -> UUID? {
         let today = currentSpace.today.map(\.id)
         if let i = today.firstIndex(of: id) {
