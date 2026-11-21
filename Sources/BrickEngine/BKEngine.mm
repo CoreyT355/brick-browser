@@ -193,6 +193,11 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString &process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (process_type.empty() && BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
+    // Extensions feasibility spike (docs/extensions-feasibility.md). Off unless BRICK_EXT_SPIKE is set.
+    if (process_type.empty() && getenv("BRICK_EXT_SPIKE")) {
+      const char *path = getenv("BRICK_EXT_PATH");
+      if (path && *path) command_line->AppendSwitchWithValue("load-extension", path);
+    }
   }
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
     if (BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
@@ -893,6 +898,8 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
     CefWindowInfo info;
     info.SetAsChild((__bridge CefWindowHandle)_view,
                     CefRect(0, 0, (int)NSWidth(b), (int)NSHeight(b)));
+    // Extensions spike: approach A asks for Chrome runtime style (documented to be ignored with a parent view).
+    if (getenv("BRICK_EXT_SPIKE") && strcmp(getenv("BRICK_EXT_SPIKE"), "A") == 0) info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
     CefBrowserSettings browserSettings;
     _client = new BKClient(self);
     CefRefPtr<CefBrowser> browser = CefBrowserHost::CreateBrowserSync(
@@ -913,6 +920,21 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 - (void)bk_didCreateBrowser:(CefRefPtr<CefBrowser>)browser {
   _browser = browser;
   if (!browser) return;
+  if (getenv("BRICK_EXT_SPIKE")) {
+    NSLog(@"[ext-spike] browser %d runtime style = %d (0 default, 1 chrome, 2 alloy)", browser->GetIdentifier(),
+          (int)browser->GetHost()->GetRuntimeStyle());
+    // Probe the page a few seconds later: did a content script mark it, and what are we looking at?
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (!self->_browser) return;
+      CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+      params->SetString("expression", "JSON.stringify({href: location.href, title: document.title, ext: document.documentElement.dataset.brickExt || null})");
+      params->SetBool("returnByValue", true);
+      [self sendDevTools:"Runtime.evaluate" params:params handler:^(bool ok, CefRefPtr<CefDictionaryValue> result) {
+        CefRefPtr<CefDictionaryValue> value = (ok && result) ? result->GetDictionary("result") : nullptr;
+        NSLog(@"[ext-spike] probe ok=%d value=%@", ok, value ? BKString(value->GetString("value")) : @"(none)");
+      }];
+    });
+  }
   gBrowsers[browser->GetIdentifier()] = browser;
   NSView *bv = self.browserView;
   bv.frame = _view.bounds;
