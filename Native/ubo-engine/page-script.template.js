@@ -31,6 +31,9 @@
     });
   };
   append(/*CSS*/);
+  try {
+/*PROCEDURAL*/
+  } catch (e) {}
 
   // 3. Generic rules keyed on class/id, resolved as elements appear.
   if (!/*GENERIC*/ || typeof generic !== 'function') return;

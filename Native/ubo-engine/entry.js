@@ -17,6 +17,7 @@ import publicSuffixList from '../../third_party/ubo/lib/publicsuffixlist/publics
 import punycode from '../../third_party/ubo/lib/punycode.js';
 import µb from './shim/background.js';
 import pageTemplate from './page-script.template.js?text';
+import proceduralRuntime from './generated/procedural.runtime.js?text';
 import pslText from '../../third_party/ubo/assets/public_suffix_list.dat?text';
 
 const fctx = new FilteringContext();
@@ -132,10 +133,13 @@ globalThis.BrickUBO = {
   pageScript(url, topURL) {
     const p = page(url, topURL);
     const css = p.cosmetic.injectedCSS || '';
-    if (!css && !p.script && p.noGeneric) return null;
+    const procedural = p.cosmetic.proceduralFilters || [];
+    if (!css && !p.script && p.noGeneric && !procedural.length) return null;
     return pageTemplate
       .replace('/*SCRIPTLETS*/', () => p.script || '')
       .replace('/*CSS*/', () => JSON.stringify(css))
+      .replace('/*PROCEDURAL*/', () => procedural.length
+        ? `(${proceduralRuntime}).BrickProcedural(${JSON.stringify(JSON.stringify(procedural))});` : '')
       .replace('/*HOSTNAME*/', () => JSON.stringify(p.hostname))
       .replace('/*EXCEPTIONS*/', () => JSON.stringify(p.cosmetic.exceptionFilters || []))
       .replace('/*GENERIC*/', () => (!p.noGeneric && !p.cosmetic.disableSurveyor) ? 'true' : 'false');
