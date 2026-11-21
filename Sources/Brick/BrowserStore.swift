@@ -231,6 +231,75 @@ final class BrowserStore: NSObject, ObservableObject {
         return split.id
     }
 
+    /// Adds a tab to a split row (or turns a plain tab row into a split) at a pane index. The dropped tab may live
+    /// anywhere except favorites; it moves into the split's list. Returns the split's id.
+    @discardableResult
+    func insertIntoSplit(_ tabID: UUID, row rowID: UUID, at index: Int) -> UUID? {
+        guard tabID != rowID, let tab = item(tabID), tab.tabData != nil, location(of: tabID) != .favorites,
+              location(of: rowID) != .favorites, item(rowID) != nil else { return nil }
+        if let split = item(rowID)?.splitData {
+            guard split.children.count < 4 else { return nil }
+            guard let moved = removeItem(tabID) else { return nil }
+            mutateItem(rowID) { row in
+                guard case .split(var s) = row.kind else { return }
+                let at = max(0, min(index, s.children.count))
+                let share = 1 / Double(s.children.count + 1)
+                s.fractions = s.fractions.map { $0 * (1 - share) }
+                s.fractions.insert(share, at: at)
+                s.children.insert(moved, at: at)
+                s.focusedIndex = at
+                row.kind = .split(s)
+            }
+            return rowID
+        }
+        guard item(rowID)?.tabData != nil else { return nil }
+        guard let moved = removeItem(tabID), let base = item(rowID), let container = container(of: rowID) else { return nil }
+        let at = container.items.firstIndex { $0.id == rowID } ?? 0
+        let ordered = index <= 0 ? [moved, base] : [base, moved]
+        _ = removeItem(rowID)
+        let split = SidebarItem(title: ordered.map(\.title).joined(separator: " | "),
+                                kind: .split(SplitData(children: ordered, focusedIndex: index <= 0 ? 0 : 1)))
+        insert(split, at: container.location, folder: container.parent, index: at)
+        for session in sessions { session.replaceRow(rowID, with: split.id) }
+        return split.id
+    }
+
+    /// Takes the focused pane out of a split: it becomes the first tab in the space's Today list.
+    func removeFocusedPane(of rowID: UUID) {
+        guard let split = item(rowID)?.splitData, let child = split.focusedChild,
+              case let place? = location(of: rowID) else { return }
+        let space: UUID
+        switch place {
+        case .pinned(let s), .today(let s): space = s
+        case .favorites: return
+        }
+        guard let moved = removeItem(child.id) else { return }
+        insert(moved, at: .today(space), folder: nil, index: 0)
+    }
+
+    /// Replaces a split with its tabs, in place.
+    func dissolveSplit(_ rowID: UUID) {
+        guard let split = item(rowID)?.splitData else { return }
+        let focused = split.focusedChild?.id
+        let children = split.children
+        if state.favorites.replace(rowID, with: children) == false {
+            for i in state.spaces.indices {
+                if state.spaces[i].pinned.replace(rowID, with: children) || state.spaces[i].today.replace(rowID, with: children) { break }
+            }
+        }
+        for session in sessions { session.replaceRow(rowID, with: focused) }
+    }
+
+    /// Persists divider positions.
+    func setFractions(_ rowID: UUID, _ fractions: [Double]) {
+        mutateItem(rowID) { row in
+            if case .split(var s) = row.kind, s.children.count == fractions.count {
+                s.fractions = normalizedFractions(fractions)
+                row.kind = .split(s)
+            }
+        }
+    }
+
     /// Keeps the "2...4 tabs" invariant: a split left with one tab becomes that tab, with none it disappears;
     /// focus and fractions follow.
     private func normalizeSplits() {

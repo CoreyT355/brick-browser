@@ -227,6 +227,23 @@ extension Array where Element == SidebarItem {
         return nil
     }
 
+    /// Replaces the item with `id` (anywhere in the tree) by `items`, in place. Returns true if found.
+    @discardableResult
+    mutating func replace(_ id: UUID, with items: [SidebarItem]) -> Bool {
+        if let i = firstIndex(where: { $0.id == id }) {
+            replaceSubrange(i...i, with: items)
+            return true
+        }
+        for i in indices {
+            var children = self[i].childItems
+            if !children.isEmpty, children.replace(id, with: items) {
+                self[i].setChildItems(children)
+                return true
+            }
+        }
+        return false
+    }
+
     /// Every item that can be a selection row (tabs and splits), flattening folders but not splits.
     var flattenedRows: [SidebarItem] {
         flatMap { item -> [SidebarItem] in

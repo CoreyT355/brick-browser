@@ -527,14 +527,6 @@ struct ItemMenu: View {
                     }
                 }
             }
-            // Temporary entry point until split view's own interactions land.
-            if let container = store.container(of: item.id), container.location != .favorites,
-               let at = container.items.firstIndex(where: { $0.id == item.id }),
-               container.items.indices.contains(at + 1), container.items[at + 1].tabData != nil {
-                Button("Split with Next Tab") {
-                    if let split = store.makeSplit([item.id, container.items[at + 1].id]) { session.select(split) }
-                }
-            }
             if store.isLoaded(item.id) {
                 Button("Unload Tab") { store.unload(item.id) }
             }
@@ -543,6 +535,9 @@ struct ItemMenu: View {
             Button(f.isExpanded ? "Collapse Folder" : "Expand Folder") {
                 withAnimation(.easeInOut(duration: 0.2)) { store.toggleFolder(item.id) }
             }
+        }
+        if item.splitData != nil {
+            Button("Separate Tabs") { session.separateSplit(item.id) }
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()

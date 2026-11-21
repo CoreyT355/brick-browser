@@ -134,6 +134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return list
     }
 
+    @objc func addSplitView(_ sender: Any?) { main?.addSplitPane() }
+    @objc func removePane(_ sender: Any?) { session?.removeFocusedPane() }
+    @objc func focusNextPane(_ sender: Any?) { session?.moveFocus(+1) }
+    @objc func focusPreviousPane(_ sender: Any?) { session?.moveFocus(-1) }
     @objc func newWindow(_ sender: Any?) { makeMainWindow(primary: false) }
     @objc func newPrivateWindow(_ sender: Any?) { makeMainWindow(primary: false, privateStore: BrowserStore.makePrivate()) }
     @objc func closeWindow(_ sender: Any?) { main?.window?.performClose(nil) }
@@ -182,7 +186,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return event }
             // ⌃Tab and ⌃1…⌃9 (Spaces) are Control chords the page would otherwise get first.
             if !flags.contains(.command) {
-                let controlChord = flags.contains(.control) && (key == "\t" || key.first!.isNumber)
+                let arrows = [NSLeftArrowFunctionKey, NSRightArrowFunctionKey].compactMap { UnicodeScalar($0).map(String.init) }
+                let controlChord = flags.contains(.control) &&
+                    (key == "\t" || key.first!.isNumber || ["=", "+", "-", "_"].contains(key) || arrows.contains(key))
                 return controlChord && NSApp.mainMenu?.performKeyEquivalent(with: event) == true ? nil : event
             }
             let shift = flags.contains(.shift)
@@ -292,6 +298,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         submenu("Tabs", [
             item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),
+            item("Add Split View", #selector(addSplitView), "=", [.control, .shift], target: self),
+            item("Remove Pane", #selector(removePane), "-", [.control, .shift], target: self),
+            item("Focus Next Pane", #selector(focusNextPane), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.control, .option], target: self),
+            item("Focus Previous Pane", #selector(focusPreviousPane), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.control, .option], target: self),
             item("Next Tab", #selector(nextTab), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option], target: self),
             item("Previous Tab", #selector(previousTab), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option], target: self),
             item("Next Tab", #selector(nextTab), "\t", .control, target: self),

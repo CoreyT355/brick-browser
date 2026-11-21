@@ -88,6 +88,42 @@ final class WindowSession: ObservableObject {
         if selectedRowID == rowID { showSelection() } else { select(rowID) }
     }
 
+    // MARK: Split view commands
+
+    /// Adds a new pane showing `url` to the selected row (a tab becomes a split).
+    func addPane(toRow rowID: UUID, url: String) {
+        let space = currentSpace.id
+        let item = store.insertTab(url: url.resolvedURL, in: space)
+        addPane(toRow: rowID, existing: item.id)
+    }
+
+    /// Moves an existing tab into the selected row's split (a tab becomes a split) and shows it.
+    func addPane(toRow rowID: UUID, existing tabID: UUID) {
+        guard let split = store.insertIntoSplit(tabID, row: rowID, at: Int.max) else { return }
+        select(split)
+    }
+
+    /// Adds a pane to the selected tab by letting the user pick its content in the command bar.
+    var canAddPane: Bool {
+        guard let row = selectedRowID, let item = store.item(row), store.location(of: row) != .favorites else { return false }
+        return item.tabData != nil || (item.splitData?.children.count ?? 4) < 4
+    }
+
+    func removeFocusedPane() {
+        guard let row = selectedRowID, store.item(row)?.splitData != nil else { return }
+        store.removeFocusedPane(of: row)
+        refreshIfNeeded()
+    }
+
+    /// ⌃⌥←/→: moves focus between panes (wrapping).
+    func moveFocus(_ delta: Int) {
+        guard let row = selectedRowID, let split = store.item(row)?.splitData else { return }
+        let n = split.children.count
+        focusPane(row, index: (split.focusedIndex + delta + n) % n)
+    }
+
+    func separateSplit(_ rowID: UUID) { store.dissolveSplit(rowID) }
+
     /// Hands the window the tabs of the current selection.
     func showSelection() {
         let space = currentSpace.id

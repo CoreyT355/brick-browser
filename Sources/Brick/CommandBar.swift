@@ -15,6 +15,8 @@ final class CommandBarController: NSObject, ObservableObject {
     @Published var query = ""
     @Published var highlighted = 0
     private(set) var editingCurrentURL = false
+    /// Set when the bar is picking the content of a new split pane for this row.
+    private(set) var splitTarget: UUID?
 
     /// Supplied by the app delegate, which owns the menu selectors.
     var actionsProvider: (() -> [CommandAction])?
@@ -57,8 +59,9 @@ final class CommandBarController: NSObject, ObservableObject {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    func show(over window: NSWindow, editingCurrentURL: Bool) {
+    func show(over window: NSWindow, editingCurrentURL: Bool, splitTarget: UUID? = nil) {
         self.editingCurrentURL = editingCurrentURL
+        self.splitTarget = splitTarget
         let current = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
         query = editingCurrentURL ? (current ?? "") : ""
         highlighted = 0
@@ -75,6 +78,7 @@ final class CommandBarController: NSObject, ObservableObject {
     }
 
     func hide() {
+        splitTarget = nil
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
         guard let panel else { return }
@@ -85,14 +89,17 @@ final class CommandBarController: NSObject, ObservableObject {
 
     func commit() {
         let rows = self.rows
+        let target = splitTarget
         guard rows.indices.contains(highlighted) else { return hide() }
         switch rows[highlighted] {
         case .open(let text):
-            if editingCurrentURL { session.navigateSelected(to: text) } else { session.openTab(text) }
+            if let target { session.addPane(toRow: target, url: text) }
+            else if editingCurrentURL { session.navigateSelected(to: text) } else { session.openTab(text) }
         case .tab(let match):
-            session.reveal(match.id)
+            if let target { session.addPane(toRow: target, existing: match.id) } else { session.reveal(match.id) }
         case .history(let entry):
-            if editingCurrentURL { session.navigateSelected(to: entry.url) } else { session.openTab(entry.url) }
+            if let target { session.addPane(toRow: target, url: entry.url) }
+            else if editingCurrentURL { session.navigateSelected(to: entry.url) } else { session.openTab(entry.url) }
         case .action(let action):
             hide()
             action.run()
@@ -191,7 +198,7 @@ struct CommandBarView: View {
                 Image(systemName: isSearch ? "magnifyingglass" : "arrow.up.right.square")
                 Text(isSearch ? "Search for “\(text)”" : url).lineLimit(1)
                 Spacer()
-                Text(controller.editingCurrentURL ? "Go" : "New Tab").font(.caption).opacity(0.85)
+                Text(controller.splitTarget != nil ? "Add Pane" : (controller.editingCurrentURL ? "Go" : "New Tab")).font(.caption).opacity(0.85)
             }
         case .tab(let match):
             HStack {

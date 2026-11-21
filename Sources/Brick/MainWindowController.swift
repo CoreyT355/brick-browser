@@ -20,6 +20,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var emptyState: NSView!
     private var shownTab: BKTab?  // the focused pane
     private var shownPanes: [BKTab] = []
+    private let paneOverlay = PaneOverlayView(frame: .zero)
+    /// Divider positions while one is being dragged (committed to the store on release).
+    private var dragFractions: [Double]?
+    private var dragWatch: Timer?
+    private var dragBaseline = NSPasteboard(name: .drag).changeCount
+    private var paneFocusMonitor: Any?
     private var paneResizeObserver: Any?
     private let findModel = FindBarModel()
     private var findHost: NSHostingView<FindBarView>!
@@ -60,6 +66,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installEdgeReveal()
         root.panelTheme = session.currentSpace.theme
         session.onShowTabs = { [weak self] tabs, focused in self?.show(tabs, focused: focused) }
+        paneOverlay.frame = webCard.bounds
+        paneOverlay.onDrop = { [weak self] id, index in
+            guard let self, let row = self.session.selectedRowID else { return }
+            if let split = self.store.insertIntoSplit(id, row: row, at: index) { self.session.select(split) }
+        }
+        webCard.addSubview(paneOverlay)
+        startPaneInteractions()
         webCard.postsFrameChangedNotifications = true
         paneResizeObserver = NotificationCenter.default.addObserver(
             forName: NSView.frameDidChangeNotification, object: webCard, queue: .main) { [weak self] _ in
@@ -83,6 +96,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     deinit {
+        dragWatch?.invalidate()
+        if let m = paneFocusMonitor { NSEvent.removeMonitor(m) }
         if let o = paneResizeObserver { NotificationCenter.default.removeObserver(o) }
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
@@ -260,35 +275,121 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
             if tab.view.superview !== webCard { webCard.addSubview(tab.view) }
         }
+        webCard.addSubview(paneOverlay, positioned: .above, relativeTo: nil)
         applyPaneLayout()
         for tab in tabs where tab !== newFocus { tab.activate() }
         newFocus?.activate()
     }
 
     /// Lays the panes out in the card: one fills it; a split uses SplitLayout with a gap, and the focused pane
-    /// gets an accent outline.
+    /// gets an accent outline. Dividers sit in the gaps.
     private func applyPaneLayout() {
-        guard !shownPanes.isEmpty else { return }
+        paneOverlay.frame = webCard.bounds
+        guard !shownPanes.isEmpty else {
+            paneOverlay.paneFrames = []
+            paneOverlay.setDividers([]) { _, _ in }
+            return
+        }
         if shownPanes.count == 1 {
             let view = shownPanes[0].view
             view.frame = webCard.bounds
             view.autoresizingMask = [.width, .height]
             view.layer?.borderWidth = 0
+            paneOverlay.paneFrames = [webCard.bounds]
+            paneOverlay.setDividers([]) { _, _ in }
             return
         }
-        let fractions = session.selectedRowID.flatMap { store.item($0)?.splitData?.fractions }
-            ?? Array(repeating: 1, count: shownPanes.count)
-        let frames = splitFrames(in: webCard.bounds, fractions: fractions.count == shownPanes.count ? fractions
-                                 : Array(repeating: 1, count: shownPanes.count), gap: 6, minWidth: 240)
+        var fractions = dragFractions ?? session.selectedRowID.flatMap { store.item($0)?.splitData?.fractions } ?? []
+        if fractions.count != shownPanes.count { fractions = Array(repeating: 1, count: shownPanes.count) }
+        let frames = splitFrames(in: webCard.bounds, fractions: fractions, gap: 6, minWidth: Self.minPaneWidth)
         for (tab, frame) in zip(shownPanes, frames) {
             tab.view.autoresizingMask = []
             tab.view.frame = frame
             tab.view.layer?.borderWidth = tab === shownTab ? 2 : 0
             tab.view.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }
+        paneOverlay.paneFrames = frames
+        let gaps = zip(frames, frames.dropFirst()).map { NSRect(x: $0.0.maxX - 2, y: 0, width: 10, height: webCard.bounds.height) }
+        paneOverlay.setDividers(gaps) { [weak self] divider, _ in
+            divider.onDrag = { [weak self] i, x in self?.dragDivider(i, to: x) }
+            divider.onEnd = { [weak self] _ in self?.endDividerDrag() }
+            divider.onReset = { [weak self] in self?.resetDividers() }
+        }
+    }
+
+    private static let minPaneWidth: CGFloat = 240
+
+    // MARK: Split view interactions
+
+    private func dragDivider(_ index: Int, to x: CGFloat) {
+        let frames = paneOverlay.paneFrames
+        guard frames.indices.contains(index + 1) else { return }
+        var widths = frames.map(\.width)
+        let left = frames[index], total = widths[index] + widths[index + 1]
+        let lo = Self.minPaneWidth, hi = max(lo, total - Self.minPaneWidth)
+        widths[index] = min(max(x - left.minX, lo), hi)
+        widths[index + 1] = total - widths[index]
+        dragFractions = widths.map { Double($0) }
+        applyPaneLayout()
+    }
+
+    private func endDividerDrag() {
+        defer { dragFractions = nil }
+        guard let fractions = dragFractions, let row = session.selectedRowID else { return }
+        store.setFractions(row, fractions)
+    }
+
+    private func resetDividers() {
+        guard let row = session.selectedRowID else { return }
+        store.setFractions(row, Array(repeating: 1, count: shownPanes.count))
+        applyPaneLayout()
+    }
+
+    /// Click-to-focus on panes, and the drag watcher that lets the overlay accept a dragged sidebar tab.
+    private func startPaneInteractions() {
+        paneFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.focusPane(at: event)
+            return event  // never consumed: the page still gets the click
+        }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.pollDrag() }
+        RunLoop.main.add(timer, forMode: .common)
+        dragWatch = timer
+    }
+
+    private func focusPane(at event: NSEvent) {
+        guard event.window === window, shownPanes.count > 1, let row = session.selectedRowID else { return }
+        let point = webCard.convert(event.locationInWindow, from: nil)
+        guard let index = paneOverlay.paneFrames.firstIndex(where: { $0.contains(point) }),
+              store.item(row)?.splitData?.focusedIndex != index else { return }
+        session.focusPane(row, index: index)
+    }
+
+    /// A drag from the sidebar is under way when the mouse is down and the drag pasteboard changed since idle
+    /// and holds the id of a tab that could join a split.
+    private func pollDrag() {
+        let pasteboard = NSPasteboard(name: .drag)
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            dragBaseline = pasteboard.changeCount
+            paneOverlay.dragActive = false
+            return
+        }
+        guard !shownPanes.isEmpty, shownPanes.count < 4, pasteboard.changeCount != dragBaseline,
+              let text = pasteboard.string(forType: .string), let id = UUID(uuidString: text),
+              let dragged = store.item(id), dragged.tabData != nil, store.location(of: id) != .favorites,
+              !shownPanes.contains(where: { $0 === store.existingTab(for: id) }) else {
+            paneOverlay.dragActive = false
+            return
+        }
+        paneOverlay.dragActive = true
     }
 
     // MARK: Actions (wired from the main menu)
+
+    /// Control-Shift-=: a new pane next to the selected tab; the command bar picks what goes in it.
+    func addSplitPane() {
+        guard let window, session.canAddPane, let row = session.selectedRowID else { NSSound.beep(); return }
+        commandBar.show(over: window, editingCurrentURL: false, splitTarget: row)
+    }
 
     func openCommandBar(editingCurrentURL: Bool) {
         guard let window else { return }
