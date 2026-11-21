@@ -56,6 +56,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.sidebarToggle = NSHostingView(rootView: SidebarToggleButton(store: store) { [weak self] in
             self?.toggleSidebar()
         })
+        root.sidebarToggle?.setValue([], forKey: "safeAreaRegions")  // belt-and-braces; zero inset
         webCard.wantsLayer = true
         webCard.layer?.cornerRadius = 10
         webCard.layer?.cornerCurve = .continuous

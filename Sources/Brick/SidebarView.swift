@@ -654,5 +654,6 @@ struct SidebarToggleButton: View {
             .help("Toggle Sidebar  ⌘S")
             .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
             .frame(width: Self.size, height: Self.size)
+            .ignoresSafeArea(.container, edges: .top)  // avoid titlebar safe-area inset pushing the icon down
     }
 }
