@@ -1,11 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// ⌘T / ⌘L floating command bar. Rows: "open what you typed", then matching tabs.
+/// Something the command bar can run (the same code paths as the menu items).
+struct CommandAction: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    var shortcut: String?
+    let run: () -> Void
+}
+
+/// ⌘T / ⌘L floating command bar. Rows: "open what you typed", matching tabs, actions, then history.
 final class CommandBarController: NSObject, ObservableObject {
     @Published var query = ""
     @Published var highlighted = 0
     private(set) var editingCurrentURL = false
+
+    /// Supplied by the app delegate, which owns the menu selectors.
+    var actionsProvider: (() -> [CommandAction])?
 
     private let store: BrowserStore
     private var panel: CommandPanel?
@@ -16,10 +28,14 @@ final class CommandBarController: NSObject, ObservableObject {
     enum Row: Identifiable {
         case open(String)
         case tab(BrowserStore.Match)
+        case history(HistoryEntry)
+        case action(CommandAction)
         var id: String {
             switch self {
             case .open(let s): "open:\(s)"
             case .tab(let m): m.id.uuidString
+            case .history(let h): "history:\(h.url)"
+            case .action(let a): "action:\(a.id)"
             }
         }
     }
@@ -27,7 +43,15 @@ final class CommandBarController: NSObject, ObservableObject {
     var rows: [Row] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return [] }
-        return [.open(q)] + store.search(q).map(Row.tab)
+        let tabs = store.search(q)
+        var rows: [Row] = [.open(q)] + tabs.map(Row.tab)
+        if q.count >= 2, let provider = actionsProvider {
+            let scored = provider().compactMap { a in fuzzyScore(query: q, candidate: a.title).map { (a, $0) } }
+            rows += scored.sorted { $0.1 > $1.1 }.prefix(5).map { Row.action($0.0) }
+        }
+        let openURLs = Set(tabs.map(\.url))
+        rows += HistoryStore.shared.search(q, limit: 12).filter { !openURLs.contains($0.url) }.prefix(6).map(Row.history)
+        return rows
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -66,6 +90,12 @@ final class CommandBarController: NSObject, ObservableObject {
             if editingCurrentURL { store.navigateSelected(to: text) } else { store.openTab(text) }
         case .tab(let match):
             store.reveal(match.id)
+        case .history(let entry):
+            if editingCurrentURL { store.navigateSelected(to: entry.url) } else { store.openTab(entry.url) }
+        case .action(let action):
+            hide()
+            action.run()
+            return
         }
         hide()
     }
@@ -171,6 +201,23 @@ struct CommandBarView: View {
                 }
                 Spacer()
                 Text(match.spaceName.map { "Switch to Tab · \($0)" } ?? "Favorite").font(.caption).opacity(0.85)
+            }
+        case .history(let entry):
+            HStack {
+                Image(systemName: "clock")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.title.isEmpty ? entry.url.displayHost : entry.title).lineLimit(1)
+                    Text(entry.url.displayHost).font(.caption).opacity(0.85)
+                }
+                Spacer()
+                Text("History").font(.caption).opacity(0.85)
+            }
+        case .action(let action):
+            HStack {
+                Image(systemName: action.symbol)
+                Text(action.title).lineLimit(1)
+                Spacer()
+                Text(action.shortcut ?? "Action").font(.caption).opacity(0.85)
             }
         }
     }

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
         main = MainWindowController(store: store)
+        main.commandBar.actionsProvider = { [weak self] in self?.commandActions() ?? [] }
         main.showWindow(nil)
         main.window?.makeKeyAndOrderFront(nil)
         main.restoreSelection()
@@ -67,6 +68,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Menu actions
+
+    /// What the command bar can run. Each calls the same method the menu item does.
+    func commandActions() -> [CommandAction] {
+        func action(_ title: String, _ symbol: String, _ shortcut: String? = nil, _ run: @escaping () -> Void) -> CommandAction {
+            CommandAction(id: title, title: title, symbol: symbol, shortcut: shortcut, run: run)
+        }
+        var list = [
+            action("Copy URL", "link", "⌘⇧C") { [self] in copyURL(nil) },
+            action("Copy URL as Markdown", "doc.on.doc", "⌘⌥⇧C") { [self] in copyURLAsMarkdown(nil) },
+            action("Reopen Closed Tab", "arrow.uturn.backward", "⌘⇧T") { [self] in reopenClosedTab(nil) },
+            action("Hard Reload", "arrow.clockwise", "⌘⇧R") { [self] in hardReload(nil) },
+            action("Toggle Sidebar", "sidebar.left", "⌘S") { [self] in toggleSidebar(nil) },
+            action("Pin / Unpin Tab", "pin", "⌘D") { [self] in togglePin(nil) },
+            action("New Space", "plus.square.on.square", "⌘⇧N") { [self] in newSpace(nil) },
+            action("New Folder", "folder.badge.plus") { [self] in newFolder(nil) },
+            action("Clear Today", "trash") { [self] in store.clearToday() },
+            action("Toggle Ad Blocker on This Site", "shield.lefthalf.filled") { [self] in
+                guard let id = store.selectedItemID,
+                      let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
+                let host = url.displayHost
+                store.adblock.setEnabled(!store.adblock.isEnabled(for: host), for: host)
+                store.selectedTab?.reload()
+            },
+            action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
+            action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
+        ]
+        for (i, space) in store.state.spaces.enumerated() {
+            list.append(action("Switch to \(space.name)", "square.stack", i < 9 ? "⌃\(i + 1)" : nil) { [self] in
+                store.selectSpace(at: i)
+            })
+        }
+        return list
+    }
 
     @objc func newTab(_ sender: Any?) { main.openCommandBar(editingCurrentURL: false) }
     @objc func openLocation(_ sender: Any?) { main.openCommandBar(editingCurrentURL: true) }
