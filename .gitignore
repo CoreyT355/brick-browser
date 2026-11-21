@@ -10,3 +10,4 @@ DerivedData/
 third_party/ubo/
 third_party/.download-ubo/
 Native/ubo-engine/node_modules/
+.pi/
