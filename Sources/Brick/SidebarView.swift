@@ -671,16 +671,26 @@ struct ThemeBackground: View {
 
 /// Collapses or expands the sidebar. Lives beside the traffic lights, outside the sidebar itself,
 /// so it is still there when the sidebar is hidden.
-struct SidebarToggleButton: View {
-    static let size = IconButton.size
+struct CollapsedChromeBar: View {
+    static let height = IconButton.size
+    /// Toggle plus back, forward and reload, with the row's spacing.
+    static let width = IconButton.size * 4 + 2 * 3
     @ObservedObject var store: BrowserStore
     let action: () -> Void
 
     var body: some View {
-        IconButton("sidebar.left", action: action)
-            .help("Toggle Sidebar  ⌘S")
-            .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
-            .frame(width: Self.size, height: Self.size)
-            .ignoresSafeArea(.container, edges: .top)  // avoid titlebar safe-area inset pushing the icon down
+        let live = store.selectedItemID.flatMap { store.live[$0] }
+        HStack(spacing: 2) {
+            IconButton("sidebar.left", action: action)
+                .help("Toggle Sidebar  ⌘S")
+            IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { store.selectedTab?.goBack() }
+            IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { store.selectedTab?.goForward() }
+            IconButton(live?.isLoading == true ? "xmark" : "arrow.clockwise") {
+                if live?.isLoading == true { store.selectedTab?.stopLoading() } else { store.selectedTab?.reload() }
+            }
+        }
+        .environment(\.sidebarPalette, SidebarPalette(theme: store.currentSpace.theme))
+        .frame(width: Self.width, height: Self.height)
+        .ignoresSafeArea(.container, edges: .top)  // avoid titlebar safe-area inset pushing the icons down
     }
 }

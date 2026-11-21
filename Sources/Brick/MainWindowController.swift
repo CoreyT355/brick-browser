@@ -67,10 +67,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.background = NSHostingView(rootView: ThemeBackground(store: store))
         // Line the toolbar and the sidebar toggle up with the real traffic lights.
         let lights = trafficLightGeometry()
-        let toggleSize = SidebarToggleButton.size
+        let toggleSize = CollapsedChromeBar.height
         let toggleX = lights.maxX + 4
         root.chromeHeight = lights.centerY * 2
-        root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: toggleSize, height: toggleSize)
+        root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: CollapsedChromeBar.width, height: toggleSize)
         root.sidebar = NSHostingView(rootView: SidebarView(
             store: store,
             chromeHeight: lights.centerY * 2,
@@ -79,7 +79,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         ) { [weak self] editing in
             self?.openCommandBar(editingCurrentURL: editing)
         })
-        let toggleHost = NSHostingView(rootView: SidebarToggleButton(store: store) { [weak self] in
+        let toggleHost = NSHostingView(rootView: CollapsedChromeBar(store: store) { [weak self] in
             self?.toggleSidebar()
         })
         toggleHost.safeAreaRegions = []
