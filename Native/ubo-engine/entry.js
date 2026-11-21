@@ -16,11 +16,24 @@ import scriptletEngine from './shim/scriptlet-filtering.js';
 import publicSuffixList from '../../third_party/ubo/lib/publicsuffixlist/publicsuffixlist.js';
 import punycode from '../../third_party/ubo/lib/punycode.js';
 import µb from './shim/background.js';
+import redirectableResources from '../../third_party/ubo/js/redirect-resources.js';
 import pageTemplate from './page-script.template.js?text';
 import proceduralRuntime from './generated/procedural.runtime.js?text';
 import pslText from '../../third_party/ubo/assets/public_suffix_list.dat?text';
 
 const fctx = new FilteringContext();
+
+// uBlock's redirect logic (static network engine) picks a resource by token; the browser process
+// serves the stub itself, so this only needs to say which names and aliases exist.
+const redirectTokens = new Map();
+for (const [name, details] of redirectableResources) {
+  redirectTokens.set(name, name);
+  if (details.alias !== undefined) for (const alias of [].concat(details.alias)) redirectTokens.set(alias, name);
+}
+const redirectShim = {
+  hasToken: (token) => redirectTokens.has(token),
+  tokenToURL: (_fctx, token) => redirectTokens.get(token),
+};
 
 function compile(raw, name = '', trusted = false) {
   const writer = new CompiledListWriter();
@@ -125,6 +138,14 @@ globalThis.BrickUBO = {
   // Network: 0 = no match, 1 = block, 2 = allow (exception).
   match(url, originURL, type) {
     return snfe.matchRequest(fctx.fromDetails({ url, originURL, type }));
+  },
+  // Name of the stub resource uBlock would redirect this request to, or null. Call after match() === 1.
+  matchRedirect(url, originURL, type) {
+    const ctx = fctx.fromDetails({ url, originURL, type });
+    ctx.redirectURL = undefined;
+    const directives = snfe.redirectRequest(redirectShim, ctx);
+    const name = directives ? ctx.redirectURL : undefined;
+    return typeof name === 'string' ? name : null;
   },
   lastFilter() { return snfe.toLogData(); },
 

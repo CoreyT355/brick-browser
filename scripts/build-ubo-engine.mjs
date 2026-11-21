@@ -2,7 +2,7 @@
 // Bundles uBlock Origin's filtering engines (from third_party/ubo, fetched by
 // scripts/fetch-ubo.sh) plus Brick's small shims into one self-contained script:
 // Resources/Adblock/ubo-engine.js. Needs `npm install` in Native/ubo-engine.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -51,3 +51,26 @@ await build({
     },
   }],
 });
+
+// Stub resources for $redirect filters, served by the browser process (Resources/Adblock/ubo-resources.json):
+// { "<name or alias>": { mime, body: base64 } }.
+{
+  const mimes = new Map([
+    ['js', 'application/javascript'], ['gif', 'image/gif'], ['png', 'image/png'], ['jpg', 'image/jpeg'],
+    ['html', 'text/html'], ['mp4', 'video/mp4'], ['mp3', 'audio/mp3'], ['json', 'application/json'],
+    ['txt', 'text/plain'], ['xml', 'text/xml'], ['css', 'text/css'],
+  ]);
+  const { default: resources } = await import(pathToFileURL(join(ubo, 'redirect-resources.js')).href);
+  const out = {};
+  for (const [name, details] of resources) {
+    const file = join(root, 'third_party/ubo/web_accessible_resources', name);
+    if (!existsSync(file)) { console.warn(`! missing redirect resource ${name}`); continue; }
+    const ext = /\.([^.]+)$/.exec(name)?.[1];
+    const entry = { mime: mimes.get(ext) ?? 'text/plain', body: readFileSync(file).toString('base64') };
+    out[name] = entry;
+    const aliases = details.alias === undefined ? [] : [].concat(details.alias);
+    for (const alias of aliases) out[alias] = entry;
+  }
+  writeFileSync(join(root, 'Resources/Adblock/ubo-resources.json'), JSON.stringify(out));
+  console.log(`✓ ubo-resources.json (${Object.keys(out).length} names)`);
+}

@@ -20,6 +20,7 @@
 #include "include/cef_client.h"
 #include "include/cef_task.h"
 #include "include/wrapper/cef_closure_task.h"
+#include "include/wrapper/cef_stream_resource_handler.h"
 #include "include/wrapper/cef_library_loader.h"
 
 #include "brick_site.h"
@@ -88,9 +89,34 @@ static const char *BKAdblockType(cef_resource_type_t type) {
   }
 }
 
-/// Called on CEF's IO thread for every subresource.
+/// uBlock's neutered stub resources for $redirect filters, loaded once (browser process only).
+struct BKStub { std::string mime; std::string body; };
+static const std::map<std::string, BKStub> &BKStubs() {
+  static std::map<std::string, BKStub> stubs;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    NSString *path = [NSBundle.mainBundle pathForResource:@"ubo-resources" ofType:@"json" inDirectory:@"Adblock"];
+    NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![json isKindOfClass:NSDictionary.class]) return;
+    [(NSDictionary *)json enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSDictionary *entry, BOOL *stop) {
+      NSData *body = [[NSData alloc] initWithBase64EncodedString:entry[@"body"] ?: @"" options:0];
+      if (!body) return;
+      stubs[name.UTF8String] = {[entry[@"mime"] UTF8String] ?: "text/plain",
+                                std::string((const char *)body.bytes, body.length)};
+    }];
+  });
+  return stubs;
+}
+
+/// Requests answered with a stub instead of being cancelled: request id -> resource name.
+static std::mutex gStubPendingLock;
+static std::map<uint64_t, std::string> gStubPending;
+
+/// Called on CEF's IO thread for every subresource. When `redirect` is non-null and uBlock has a
+/// stub for the blocked request, its resource name is stored there.
 static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
-                          cef_resource_type_t type) {
+                          cef_resource_type_t type, std::string *redirect = nullptr) {
   if (!gAdblockEnabled.load(std::memory_order_relaxed)) return false;
   if (type == RT_MAIN_FRAME || !brick::IsWebURL(url)) return false;
   std::shared_lock lock(gAdblockLock);
@@ -99,6 +125,10 @@ static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
     return false;
   const std::string &source = firstParty.empty() ? url : firstParty;
   bool block = gAdblock->Match(url, source, BKAdblockType(type)) == 1;
+  if (block && redirect) {
+    std::string name = gAdblock->MatchRedirect(url, source, BKAdblockType(type));
+    if (!name.empty() && BKStubs().count(name)) *redirect = name;
+  }
   static const bool debug = getenv("BRICK_ADBLOCK_DEBUG") != nullptr;
   if (debug && block) fprintf(stderr, "[brick-adblock] blocked %s (%s)\n", url.c_str(), BKAdblockType(type));
   return block;
@@ -317,11 +347,37 @@ class BKBaseClient : public CefClient,
       CefRefPtr<CefFrame> main = browser->GetMainFrame();  // can be null
       if (main) firstParty = main->GetURL().ToString();
     }
-    if (!BKShouldBlock(url, firstParty, request->GetResourceType())) return RV_CONTINUE;
+    std::string redirect;
+    if (!BKShouldBlock(url, firstParty, request->GetResourceType(), &redirect)) return RV_CONTINUE;
     NSString *blocked = BKString(url);
     CefRefPtr<BKBaseClient> self(this);
     dispatch_async(dispatch_get_main_queue(), ^{ self->DidBlock(blocked); });
+    if (!redirect.empty()) {  // answer with uBlock's stub (see GetResourceHandler) instead of cancelling
+      std::lock_guard<std::mutex> lock(gStubPendingLock);
+      gStubPending[request->GetIdentifier()] = redirect;
+      return RV_CONTINUE;
+    }
     return RV_CANCEL;
+  }
+
+  CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                                   CefRefPtr<CefRequest> request) override {
+    std::string name;
+    {
+      std::lock_guard<std::mutex> lock(gStubPendingLock);
+      auto it = gStubPending.find(request->GetIdentifier());
+      if (it == gStubPending.end()) return nullptr;
+      name = it->second;
+      gStubPending.erase(it);
+    }
+    auto stub = BKStubs().find(name);
+    if (stub == BKStubs().end()) return nullptr;
+    CefResponse::HeaderMap headers;
+    headers.insert({"Access-Control-Allow-Origin", "*"});
+    headers.insert({"Cache-Control", "no-store"});
+    return new CefStreamResourceHandler(200, "OK", stub->second.mime, headers,
+                                        CefStreamReader::CreateForData((void *)stub->second.body.data(),
+                                                                       stub->second.body.size()));
   }
 
   // CefPermissionHandler: camera / microphone

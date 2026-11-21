@@ -34,7 +34,7 @@ if [[ "$CONFIG" == "debug" ]]; then
 fi
 cp "$ROOT/Resources/Brand/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/Adblock" "$APP/Contents/Resources/Licenses"
-cp "$ROOT/Resources/Adblock/ubo-engine.js" "$APP/Contents/Resources/Adblock/"
+cp "$ROOT/Resources/Adblock/ubo-engine.js" "$ROOT/Resources/Adblock/ubo-resources.json" "$APP/Contents/Resources/Adblock/"
 cp "$ROOT/Resources/Licenses/"* "$APP/Contents/Resources/Licenses/"
 cp "$CEF/CREDITS.html" "$APP/Contents/Resources/Licenses/CEF-CREDITS.html"
 ditto "$FRAMEWORK" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
