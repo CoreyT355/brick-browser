@@ -1,0 +1,107 @@
+import AppKit
+import SwiftUI
+
+/// One Settings window. Opening it again focuses the existing one.
+final class SettingsWindowController: NSWindowController {
+    static var shared: SettingsWindowController?
+
+    static func show(store: BrowserStore) {
+        if shared == nil { shared = SettingsWindowController(store: store) }
+        shared?.showWindow(nil)
+        shared?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private init(store: BrowserStore) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
+                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "Settings"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SettingsView(store: store))
+        window.center()
+        window.setFrameAutosaveName("BrickSettingsWindow")
+        super.init(window: window)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+struct SettingsView: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var settings = BrickSettings.shared
+
+    var body: some View {
+        // The extension point: later phases add a tab here (Profiles, Air Traffic Control, Sync, Appearance…).
+        TabView {
+            general.tabItem { Label("General", systemImage: "gearshape") }
+            AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
+        }
+        .frame(width: 520, height: 360)
+    }
+
+    private var general: some View {
+        Form {
+            Picker("Search engine", selection: $settings.searchEngine) {
+                ForEach(SearchEngine.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            Picker("Archive Today tabs after", selection: $settings.archiveAfterHours) {
+                ForEach(BrickSettings.archiveChoices, id: \.self) { Text(Self.label(forHours: $0)).tag($0) }
+            }
+            Text("Tabs in Today that you haven't touched for this long move to the archive.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+
+    static func label(forHours h: Int) -> String {
+        switch h {
+        case 0: "Never"
+        case 168: "1 week"
+        case 24: "1 day"
+        case 48: "2 days"
+        default: "\(h) hours"
+        }
+    }
+}
+
+struct AdblockSettingsTab: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var adblock: AdblockService
+
+    init(store: BrowserStore) {
+        self.store = store
+        self.adblock = store.adblock
+    }
+
+    var body: some View {
+        Form {
+            Toggle("Block ads everywhere", isOn: Binding(
+                get: { adblock.enabled },
+                set: { on in
+                    adblock.setEnabled(on)
+                    store.selectedTab?.reload()
+                }))
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Filter lists")
+                    Group {
+                        if adblock.isUpdating { Text("Updating…") }
+                        else if let date = adblock.lastUpdated {
+                            Text("Updated \(date.formatted(.relative(presentation: .named)))")
+                        } else { Text("Not downloaded yet") }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    if let error = adblock.lastError {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Spacer()
+                if adblock.isUpdating { ProgressView().controlSize(.small) }
+                Button("Update Now") { adblock.update() }.disabled(adblock.isUpdating)
+            }
+            Text(AdblockService.credits).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .formStyle(.grouped)
+    }
+}

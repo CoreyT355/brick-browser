@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
     }
+    @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
     @objc func selectSpace(_ sender: NSMenuItem) { store.selectSpace(at: sender.tag) }
 
     private func adjustZoom(_ delta: Double) {
@@ -157,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         submenu("Brick", [
             item("About Brick", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", #selector(openSettings), ",", target: self),
             .separator(),
             item("Hide Brick", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

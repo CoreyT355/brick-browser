@@ -155,7 +155,7 @@ struct CommandBarView: View {
         switch row {
         case .open(let text):
             let url = text.resolvedURL
-            let isSearch = url.hasPrefix(BrickConfig.searchURL)
+            let isSearch = url == BrickSettings.shared.searchEngine.url(for: text)
             HStack {
                 Image(systemName: isSearch ? "magnifyingglass" : "arrow.up.right.square")
                 Text(isSearch ? "Search for “\(text)”" : url).lineLimit(1)

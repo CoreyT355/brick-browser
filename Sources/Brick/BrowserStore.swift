@@ -394,9 +394,11 @@ final class BrowserStore: NSObject, ObservableObject {
         openTab(archived.url, in: archived.spaceID)
     }
 
-    /// Arc-style auto-archive: Today tabs untouched for `BrickConfig.archiveAfter`.
+    /// Arc-style auto-archive: Today tabs untouched for the interval in Settings (0 = never).
     func archiveStaleTabs() {
-        let cutoff = Date().addingTimeInterval(-BrickConfig.archiveAfter)
+        let hours = BrickSettings.shared.archiveAfterHours
+        guard hours > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-Double(hours) * 3600)
         for space in state.spaces {
             for tab in space.today where tab.lastActiveAt < cutoff && tab.id != space.selectedItemID {
                 close(tab.id)

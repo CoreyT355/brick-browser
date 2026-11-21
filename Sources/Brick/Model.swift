@@ -181,16 +181,11 @@ extension String {
         if text.contains("://") || text.hasPrefix("about:") { return text }
         let looksLikeHost = !text.contains(" ") && (text.contains(".") || text.hasPrefix("localhost"))
         if looksLikeHost { return "https://" + text }
-        var c = URLComponents(string: BrickConfig.searchURL)!
-        c.queryItems = [URLQueryItem(name: "q", value: text)]
-        return c.string!
+        return BrickSettings.shared.searchEngine.url(for: text)
     }
 }
 
 enum BrickConfig {
-    static let searchURL = "https://www.google.com/search"
-    static let archiveAfter: TimeInterval = 12 * 60 * 60
-
     static var supportDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("Brick", isDirectory: true)
