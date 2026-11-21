@@ -79,6 +79,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.applyPaneLayout()
         }
         session.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
+        session.onPeek = { [weak self] url, source in self?.showPeek(url, from: source) }
         spaceChangeSubscription = session.$selectedSpaceID.sink { [weak self] _ in
             self?.updateThemeColor()
         }
@@ -194,6 +195,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if shownTab == nil, let id = session.selectedRowID { session.select(id) }
     }
 
+    // MARK: Peek
+
+    private var peek: PeekController?
+    private var peekSource: UUID?
+
+    private func showPeek(_ url: String, from source: UUID) {
+        closePeek(animated: false)
+        guard let sourceTab = store.existingTab(for: source) else { return }
+        let controller = PeekController(tab: BKTab(url: url, profile: sourceTab.profile, delegate: nil), url: url)
+        controller.onClose = { [weak self] in self?.closePeek(animated: true) }
+        controller.onExpand = { [weak self] in self?.expandPeek() }
+        peek = controller
+        peekSource = source
+        controller.present(in: webCard)
+    }
+
+    private func closePeek(animated: Bool) {
+        guard let controller = peek else { return }
+        peek = nil
+        peekSource = nil
+        controller.dismiss(destroy: true, animated: animated)
+    }
+
+    /// "Open as Tab": the peek's own browser becomes a Today tab in this window's space.
+    private func expandPeek() {
+        guard let controller = peek, let source = peekSource else { return }
+        peek = nil
+        peekSource = nil
+        let tab = controller.tab
+        let title = controller.title, url = controller.url
+        controller.dismiss(destroy: false, animated: false) { [self] in
+            let id = store.adoptTab(tab, title: title, url: url, profileOf: source, in: session.currentSpace.id)
+            session.select(id)
+        }
+    }
+
     // MARK: Auto picture-in-picture
 
     /// Tabs whose video we popped out ourselves; a PiP window the user opened is never closed for them.
@@ -259,6 +296,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         if !findHost.isHidden && newFocus !== shownTab { closeFind() }
+        if !samePanes { closePeek(animated: false) }
         for old in shownPanes where !tabs.contains(where: { $0 === old }) {
             // Switching tabs inside Brick (not the app losing focus): pop playing video out.
             if BrickSettings.shared.autoPictureInPicture, store.isPlayingVideo(old) {
@@ -284,6 +322,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Lays the panes out in the card: one fills it; a split uses SplitLayout with a gap, and the focused pane
     /// gets an accent outline. Dividers sit in the gaps.
     private func applyPaneLayout() {
+        peek?.layout(in: webCard.bounds)
         paneOverlay.frame = webCard.bounds
         guard !shownPanes.isEmpty else {
             paneOverlay.paneFrames = []

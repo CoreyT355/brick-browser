@@ -559,6 +559,16 @@ class BKClient : public BKBaseClient,
     if ([d respondsToSelector:@selector(tabDidStartNavigation:)]) [d tabDidStartNavigation:tab];
   }
 
+  // CefRequestHandler (UI thread = main thread): lets Brick turn a link click into Peek.
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+                      bool user_gesture, bool is_redirect) override {
+    if (!frame->IsMain() || !user_gesture || is_redirect) return false;
+    BKTab *tab = tab_;
+    id<BKTabDelegate> d = tab.delegate;
+    if (![d respondsToSelector:@selector(tab:shouldPeekURL:)]) return false;
+    return [d tab:tab shouldPeekURL:BKString(request->GetURL())];
+  }
+
   // CefLifeSpanHandler
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
                      const CefString &target_url, const CefString &target_frame_name,

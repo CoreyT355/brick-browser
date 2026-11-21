@@ -732,7 +732,42 @@ extension BrowserStore: BKTabDelegate {
         }
     }
 
+    /// Peek: a user-initiated link from a pinned tab or favorite to another site opens in a preview card.
+    private func peekOwner(for id: UUID, url: String) -> WindowSession? {
+        guard let data = item(id)?.tabData, let owner = sessions.first(where: { $0.shownTabIDs.contains(id) }) else { return nil }
+        var pinned = false
+        switch location(of: id) {
+        case .favorites?, .pinned?: pinned = true
+        default: break
+        }
+        return shouldPeek(sourceIsPinnedOrFavorite: pinned, pinnedURL: data.savedURL, destination: url) ? owner : nil
+    }
+
+    func tab(_ tab: BKTab, shouldPeekURL url: String) -> Bool {
+        guard let id = id(for: tab), let owner = peekOwner(for: id, url: url) else { return false }
+        owner.onPeek?(url, id)
+        return true
+    }
+
+    /// Turns a peek's tab into a real Today tab (the same browser, no reload) in a space.
+    @discardableResult
+    func adoptTab(_ tab: BKTab, title: String, url: String, profileOf source: UUID, in spaceID: UUID) -> UUID {
+        let item = SidebarItem.tab(url, title: title.isEmpty ? nil : title)
+        let index = state.spaces.firstIndex { $0.id == spaceID } ?? 0
+        state.spaces[index].today.insert(item, at: 0)
+        tabs[item.id] = tab
+        tabProfiles[item.id] = LiveProfile(id: tabProfiles[source]?.id)
+        idsByTab[ObjectIdentifier(tab)] = item.id
+        tab.delegate = self
+        live[item.id] = LiveTabState(title: title, url: url)
+        return item.id
+    }
+
     func tab(_ tab: BKTab, requestsNewTabWithURL url: String, foreground: Bool) {
+        if foreground, let id = id(for: tab), let owner = peekOwner(for: id, url: url) {
+            owner.onPeek?(url, id)
+            return
+        }
         let owner = id(for: tab).flatMap { id in sessions.first { $0.shownTabIDs.contains(id) } } ?? routingSession
         owner?.openTab(url, foreground: foreground)
     }

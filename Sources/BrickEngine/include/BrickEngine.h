@@ -24,6 +24,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tabDidStartNavigation:(BKTab *)tab;
 /// A subresource was blocked by the content blocker. Main thread.
 - (void)tab:(BKTab *)tab didBlockRequestToURL:(NSString *)url;
+/// A user-initiated main-frame navigation is about to start (not a redirect). Return YES to cancel it,
+/// e.g. because Brick opens the link in Peek instead. Called synchronously on the main thread.
+- (BOOL)tab:(BKTab *)tab shouldPeekURL:(NSString *)url;
 /// Unconsumed horizontal wheel delta from the page (positive = fingers right = back). Main thread.
 - (void)tab:(BKTab *)tab didOverscrollHorizontally:(double)deltaX;
 /// Media activity of one frame (HTML media elements only; Web Audio isn't seen). The delegate

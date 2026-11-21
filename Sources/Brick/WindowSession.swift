@@ -28,6 +28,8 @@ final class WindowSession: ObservableObject {
     /// the index is the focused pane.
     var onShowTabs: (([BKTab], Int) -> Void)?
     private var lastPanes: [UUID] = []
+    /// A link from a pinned tab or favorite (tab id) should open in Peek.
+    var onPeek: ((String, UUID) -> Void)?
     /// The page reported unconsumed horizontal wheel movement (positive = back).
     var onOverscroll: ((BKTab, Double) -> Void)?
 
