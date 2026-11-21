@@ -12,11 +12,13 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "brick_site.h"
 #include "brick_ubo.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
+#include "include/cef_parser.h"
 #include "include/cef_sandbox_mac.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_v8.h"
@@ -37,6 +39,7 @@ class RendererBlocker {
     if (!state) return;
     if (state->HasKey(brick::kKeyDisabledHosts))
       disabled_ = brick::ParseDisabledHosts(state->GetString(brick::kKeyDisabledHosts).ToString());
+    if (state->HasKey(brick::kKeyBoosts)) ParseBoosts(state->GetString(brick::kKeyBoosts).ToString());
     if (!state->HasKey(brick::kKeyGeneration)) return;
     int gen = state->GetInt(brick::kKeyGeneration);
     if (gen == generation_ && engine_) return;  // same engine: skip the restore
@@ -58,11 +61,27 @@ class RendererBlocker {
 
   brick::ubo::Engine *Engine() { return engine_; }
 
+  struct Boost { std::string site, css, js; };
+  const std::vector<Boost> &Boosts() const { return boosts_; }
+
   bool Disabled(const std::string &topURL) {
     return brick::HostDisabled(disabled_, brick::SiteHost(topURL));
   }
 
  private:
+  void ParseBoosts(const std::string &json) {
+    boosts_.clear();
+    CefRefPtr<CefValue> value = CefParseJSON(json, JSON_PARSER_RFC);
+    if (!value || value->GetType() != VTYPE_LIST) return;
+    CefRefPtr<CefListValue> list = value->GetList();
+    for (size_t i = 0; i < list->GetSize(); i++) {
+      CefRefPtr<CefDictionaryValue> d = list->GetDictionary(i);
+      if (!d) continue;
+      boosts_.push_back({d->GetString("site").ToString(), d->GetString("css").ToString(), d->GetString("js").ToString()});
+    }
+  }
+
+  std::vector<Boost> boosts_;
   brick::ubo::Engine *engine_ = nullptr;
   int generation_ = -1;
   std::set<std::string> disabled_;
@@ -245,6 +264,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       CefRefPtr<CefV8Exception> e;
       context->Eval(kOverscrollScript, "brick://overscroll", 0, r, e);
     }
+    InjectAdblock(browser, url, context);
+    InjectBoosts(url, context);
+  }
+
+  /// uBlock Origin's page script: scriptlets, site hiding CSS and the generic surveyor.
+  void InjectAdblock(CefRefPtr<CefBrowser> browser, const std::string &url, CefRefPtr<CefV8Context> context) {
     CefRefPtr<CefFrame> mainFrame = browser->GetMainFrame();
     std::string top = mainFrame ? mainFrame->GetURL().ToString() : url;
     if (gBlocker.Disabled(brick::IsWebURL(top) ? top : url)) return;
@@ -265,6 +290,31 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     context->Eval(script, "brick-adblock://page-script", 0, result, exception);
   }
 
+  /// Per-site custom CSS and JS. Independent of the blocker (works on sites where blocking is off). Each boost's
+  /// CSS and JS are evaluated separately so a broken one never affects the page or the other boosts.
+  void InjectBoosts(const std::string &url, CefRefPtr<CefV8Context> context) {
+    const std::string host = brick::SiteHost(url);
+    for (const auto &boost : gBlocker.Boosts()) {
+      if (!brick::SiteMatches(host, boost.site)) continue;
+      CefRefPtr<CefV8Value> result;
+      CefRefPtr<CefV8Exception> exception;
+      if (!boost.css.empty()) {
+        // JSON-encode the CSS as a JS string literal.
+        CefRefPtr<CefValue> literal = CefValue::Create();
+        literal->SetString(boost.css);
+        std::string css = CefWriteJSON(literal, JSON_WRITER_DEFAULT).ToString();
+        std::string script =
+            "(function(css){try{var add=function(){var s=document.createElement('style');"
+            "s.setAttribute('data-brick-boost','');s.textContent=css;"
+            "(document.head||document.documentElement).appendChild(s);};"
+            "if(document.documentElement){add();}else{var mo=new MutationObserver(function(){"
+            "if(document.documentElement){mo.disconnect();add();}});mo.observe(document,{childList:true});}"
+            "}catch(e){}})(" + css + ");";
+        context->Eval(script, "brick://boost-css", 0, result, exception);
+      }
+      if (!boost.js.empty()) context->Eval(boost.js, "brick://boost-js", 0, result, exception);
+    }
+  }
  private:
   IMPLEMENT_REFCOUNTING(HelperApp);
 };

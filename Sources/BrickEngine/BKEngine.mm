@@ -136,6 +136,7 @@ static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
 
 // What sandboxed renderers need, kept in memory so it can be pushed over IPC.
 static std::string gBundleSource, gSelfie;  // guarded by gAdblockLock
+static std::string gBoostsJSON = "[]";      // guarded by gAdblockLock
 static int gEngineGeneration = 0;
 
 /// Snapshot of the blocker state for renderers. `withEngine` is false for toggle-only updates.
@@ -146,6 +147,7 @@ static CefRefPtr<CefDictionaryValue> BKBlockerState(bool withEngine) {
   if (!gAdblockEnabled) hosts += "*\n";
   for (auto &h : gDisabledHosts) hosts += h + "\n";
   d->SetString(brick::kKeyDisabledHosts, hosts);
+  d->SetString(brick::kKeyBoosts, gBoostsJSON);
   if (withEngine && !gSelfie.empty()) {
     d->SetInt(brick::kKeyGeneration, gEngineGeneration);
     d->SetString(brick::kKeyBundle, gBundleSource);
@@ -1042,4 +1044,16 @@ static void BKInstallEngine(brick::ubo::Engine *engine, const std::string &bundl
   return YES;
 }
 
+@end
+
+#pragma mark - BKBoosts
+
+@implementation BKBoosts
++ (void)setBoostsJSON:(NSString *)json {
+  {
+    std::unique_lock lock(gAdblockLock);
+    gBoostsJSON = json.length ? json.UTF8String : "[]";
+  }
+  BKBroadcastBlockerState(false);
+}
 @end

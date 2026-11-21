@@ -65,6 +65,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion;
 @end
 
+/// Per-site custom CSS and JavaScript ("boosts"), injected by each renderer when a page's JS context is created.
+@interface BKBoosts : NSObject
+/// A JSON array of enabled boosts: [{"site": "github.com", "css": "...", "js": "..."}]. Pushed to every
+/// renderer; applies to pages loaded afterwards.
++ (void)setBoostsJSON:(NSString *)json;
+@end
+
 /// An isolated browsing profile: its own cookies, storage, cache and remembered permissions.
 /// Backed by a CEF request context.
 @interface BKProfile : NSObject

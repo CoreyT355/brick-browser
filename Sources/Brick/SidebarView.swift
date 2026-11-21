@@ -297,6 +297,7 @@ struct SidebarView: View {
 struct SidebarRow: View {
     @ObservedObject var store: BrowserStore
     @EnvironmentObject var session: WindowSession
+    @ObservedObject private var boosts = BoostStore.shared
     let item: SidebarItem
     let depth: Int
     var onRename: (SidebarView.RenameTarget) -> Void
@@ -389,6 +390,11 @@ struct SidebarRow: View {
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(isSelected ? palette.selectedInk : palette.primary)
                 .opacity(store.isLoaded(item.id) || isSelected ? 1 : 0.6)  // asleep tabs read as dormant
+            if boosts.hasEnabledBoost(forURL: live?.url ?? item.tabData?.url ?? "") {
+                Image(systemName: "paintbrush.pointed.fill").font(.system(size: 9))
+                    .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.6) : palette.icon)
+                    .help("Boosted")
+            }
             Spacer(minLength: 0)
             if live?.isLoading == true {
                 LoadingSpinner(color: isSelected ? palette.selectedInk : palette.icon)
@@ -504,6 +510,13 @@ struct ItemMenu: View {
             }
             if store.location(of: item.id) != .favorites && !store.isPrivate {
                 Button("Add to Favorites") { store.addToFavorites(item.id) }
+            }
+            Button("Boost This Site…") {
+                let url = store.live[item.id]?.url ?? data.url
+                if let host = URL(string: url)?.host {
+                    let site = registrableDomain(of: host)
+                    BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
+                }
             }
             Button("Copy URL") {
                 NSPasteboard.general.clearContents()

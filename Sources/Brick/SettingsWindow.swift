@@ -36,6 +36,7 @@ struct SettingsView: View {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
             ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
+            BoostsSettingsTab(store: store).tabItem { Label("Boosts", systemImage: "paintbrush.pointed") }
         }
         .frame(width: 520, height: 360)
     }
@@ -158,5 +159,33 @@ struct ProfilesSettingsTab: View {
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
         if alert.runModal() == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
+    }
+}
+
+/// Every boost: toggle, edit, delete. New boosts start from a tab's context menu ("Boost This Site…").
+struct BoostsSettingsTab: View {
+    let store: BrowserStore
+    @ObservedObject private var boosts = BoostStore.shared
+
+    var body: some View {
+        Form {
+            if boosts.boosts.isEmpty {
+                Text("No boosts yet. Right-click a tab and choose “Boost This Site…”.").foregroundStyle(.secondary)
+            }
+            ForEach(boosts.boosts) { boost in
+                HStack {
+                    Toggle(isOn: Binding(get: { boost.enabled }, set: { boosts.setEnabled(boost.id, $0) })) {
+                        VStack(alignment: .leading) {
+                            Text(boost.name)
+                            Text(boost.site).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Edit") { BoostEditorController.show(boost: boost, site: boost.site, store: store) }
+                    Button("Delete", role: .destructive) { boosts.delete(boost.id) }
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }

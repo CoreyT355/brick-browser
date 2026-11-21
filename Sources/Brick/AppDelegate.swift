@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before any tab exists: a browser created earlier would hand its renderers an empty blocker.
         store.adblock.start()
+        _ = BoostStore.shared  // pushes enabled boosts to the renderers
         makeMainWindow(primary: true)
         NSApp.activate(ignoringOtherApps: true)
         installShortcutMonitor()
@@ -122,6 +123,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let host = url.displayHost
                 store.adblock.setEnabled(!store.adblock.isEnabled(for: host), for: host)
                 session?.selectedTab?.reload()
+            },
+            action("Boost This Site", "paintbrush.pointed") { [self] in
+                guard let id = session?.selectedItemID,
+                      let url = store.live[id]?.url ?? store.item(id)?.tabData?.url,
+                      let host = URL(string: url)?.host else { return }
+                let site = registrableDomain(of: host)
+                BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
             },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },

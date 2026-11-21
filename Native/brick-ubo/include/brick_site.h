@@ -1,6 +1,7 @@
 // Shared by the browser process (BrickEngine) and renderers (BrickHelper).
 #pragma once
 
+#include <cctype>
 #include <fstream>
 #include <set>
 #include <string>
@@ -19,6 +20,8 @@ constexpr const char *kKeyBundle = "bundle";         // string; ubo-engine.js (r
 constexpr const char *kKeySelfie = "selfie";         // string; cosmetic + scriptlet state (BrickUBO.extSelfie)
 /// One hostname per line. A line containing just "*" means blocking is off everywhere.
 constexpr const char *kKeyDisabledHosts = "disabled";
+/// JSON array of enabled boosts: [{"site": "github.com", "css": "...", "js": "..."}]. Independent of the blocker.
+constexpr const char *kKeyBoosts = "boosts";
 
 /// Renderer -> browser: unconsumed horizontal wheel delta (argument 0, double; positive = back).
 constexpr const char *kOverscrollMessage = "brick-overscroll";
@@ -26,6 +29,20 @@ constexpr const char *kOverscrollMessage = "brick-overscroll";
 /// Renderer -> browser: media activity of one frame. Arguments: 0 frame id (string), 1 audible (bool),
 /// 2 playing video (bool). A frame that goes away reports false, false.
 constexpr const char *kMediaMessage = "brick-media";
+
+/// Whether a page host belongs to a boost's site: equal to it, or a subdomain of it. Case-insensitive; a leading
+/// "www." on the host is ignored. An empty site matches nothing.
+inline bool SiteMatches(const std::string &host, const std::string &site) {
+  auto lower = [](std::string s) {
+    for (auto &c : s) c = (char)tolower((unsigned char)c);
+    return s;
+  };
+  std::string h = lower(host), s = lower(site);
+  if (s.empty() || h.empty()) return false;
+  if (h.compare(0, 4, "www.") == 0) h = h.substr(4);
+  if (h == s) return true;
+  return h.size() > s.size() + 1 && h.compare(h.size() - s.size() - 1, std::string::npos, "." + s) == 0;
+}
 
 /// "https://www.Example.com:443/x" -> "example.com"
 inline std::string SiteHost(const std::string &url) {
