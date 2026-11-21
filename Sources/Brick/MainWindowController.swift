@@ -15,9 +15,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var findHost: NSHostingView<FindBarView>!
     private var edgeReveal = EdgeReveal(panelWidth: 250)
     private var revealHideTimer: Timer?
+    private var revealPollTimer: Timer?
     private var mouseDownInside = false
     private var menuTracking = false
     private var spaceChangeSubscription: AnyCancellable?
+    private var menuBeginObserver: AnyCancellable?
+    private var menuEndObserver: AnyCancellable?
 
     init(store: BrowserStore) {
         self.store = store
@@ -40,6 +43,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installGestures()
         installWindowDrag()
         installEdgeReveal()
+        root.panelTheme = store.currentSpace.theme
         store.onShowTab = { [weak self] tab in self?.show(tab) }
         spaceChangeSubscription = store.$state.map(\.selectedSpaceID).sink { [weak self] _ in
             self?.updateThemeColor()
@@ -47,6 +51,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        revealHideTimer?.invalidate()
+        revealPollTimer?.invalidate()
+        if let m = dragMonitorEdge { NSEvent.removeMonitor(m) }
+        if let m = dragMonitorEdge2 { NSEvent.removeMonitor(m) }
+        if let m = mouseDownEdge { NSEvent.removeMonitor(m) }
+        if let m = mouseUpEdge { NSEvent.removeMonitor(m) }
+        menuBeginObserver?.cancel()
+        menuEndObserver?.cancel()
+    }
 
     private func buildViews() {
         root.background = NSHostingView(rootView: ThemeBackground(store: store))
@@ -92,8 +107,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.webCard = webCard
         root.findBar = findHost
         root.setSidebarVisible(store.state.sidebarVisible, animated: false)
+
+        // Create panel background for edge-reveal: layer-backed view with CAGradientLayer
+        let panelBg = NSView()
+        panelBg.wantsLayer = true
+        panelBg.layer?.isOpaque = false
+        panelBg.layer?.cornerRadius = 0
+        panelBg.layer?.cornerCurve = .continuous
+        panelBg.layer?.shadowColor = NSColor.black.cgColor
+        panelBg.layer?.shadowOpacity = 0.15
+        panelBg.layer?.shadowRadius = 8
+        panelBg.layer?.shadowOffset = CGSize(width: 2, height: 0)
+        let gradient = CAGradientLayer()
+        gradient.startPoint = CGPoint(x: 0.5, y: 0.0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1.0)
+        gradient.locations = [NSNumber(value: 0.0), NSNumber(value: 1.0)]
+        gradient.cornerRadius = 12
+        gradient.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        gradient.masksToBounds = true
+        panelBg.layer?.addSublayer(gradient)
+        panelBg.layer?.masksToBounds = false
+        root.panelBackground = panelBg
+
         root.addSubview(root.background!)
         root.addSubview(root.sidebar!)
+        root.addSubview(panelBg)  // below sidebar, above webCard
         root.addSubview(webCard)
         root.addSubview(findHost)  // above the page's native view
         root.addSubview(root.sidebarToggle!)  // stays visible, beside the traffic lights, when the sidebar is collapsed
@@ -244,6 +282,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func toggleSidebar() {
         edgeReveal = EdgeReveal(panelWidth: 250)
         revealHideTimer?.invalidate()
+        revealPollTimer?.invalidate()
+        // If opening from a revealed panel, use pinFromReveal for smooth animation
+        if store.state.sidebarVisible == false && root.revealProgress > 0 {
+            root.pinFromReveal()
+            return
+        }
         store.state.sidebarVisible.toggle()
         root.setSidebarVisible(store.state.sidebarVisible, animated: true)
     }
@@ -251,54 +295,95 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Edge-reveal floating panel
 
     private var dragMonitorEdge: Any?
-    private var mouseDownMonitor: Any?
-    private var mouseUpMonitor: Any?
-    private var menuMonitor: Any?
+    private var dragMonitorEdge2: Any?
+    private var mouseDownEdge: Any?
+    private var mouseUpEdge: Any?
 
     private func installEdgeReveal() {
+        // mouseMoved: feed runEdgeRevealUpdate
         dragMonitorEdge = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            self?.handleEdgeReveal(event)
-            return nil
+            self?.runEdgeRevealUpdate(pointerX: Double(event.locationInWindow.x))
+            return event
         }
-        mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.mouseDownInside = false
-            return nil
+        // leftMouseDragged: feed runEdgeRevealUpdate for drag-out suppression
+        dragMonitorEdge2 = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
+            self?.runEdgeRevealUpdate(pointerX: Double(event.locationInWindow.x))
+            return event
         }
-        mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp]) { [weak self] _ in
-            self?.mouseDownInside = false
-            return nil
-        }
-        menuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .rightMouseUp]) { [weak self] event in
-            switch event.type {
-            case .rightMouseDown: self?.menuTracking = true
-            case .rightMouseUp: self?.menuTracking = false
-            default: break
+        // leftMouseDown: if panel is revealed and click x is within panel area, suppress reveal
+        mouseDownEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self else { return event }
+            let sidebarWidth: CGFloat = 250
+            if self.edgeReveal.isRevealed && event.locationInWindow.x <= sidebarWidth {
+                self.mouseDownInside = true
             }
-            return nil
+            return event
         }
+        // leftMouseUp: clear suppression
+        mouseUpEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            self?.mouseDownInside = false
+            return event
+        }
+        // NSMenu tracking notifications
+        menuBeginObserver = NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
+            .sink { [weak self] _ in self?.menuTracking = true }
+        menuEndObserver = NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
+            .sink { [weak self] _ in
+                self?.menuTracking = false
+                // Re-run reveal update with current pointer position
+                self?.runEdgeRevealUpdate(pointerX: Double(self?.window?.mouseLocationOutsideOfEventStream.x ?? 0))
+            }
     }
 
-    private func handleEdgeReveal(_ event: NSEvent) {
-        guard let window, event.window === window, window.isKeyWindow else { return }
+    /// Shared update function: computes isEnabled, canReveal, suppressHide,
+    /// calls edgeReveal.update, schedules hide timer, manages poll timer,
+    /// and calls root.setRevealVisible.
+    private func runEdgeRevealUpdate(pointerX: Double?) {
+        guard let window else { return }
         let now = CACurrentMediaTime()
-        let point = event.locationInWindow
-        let pointerX = point.x
-        let canReveal = store.state.sidebarVisible == false
+
+        // isEnabled: sidebar must be collapsed (so a pin-open animation force-hides)
+        let isEnabled = store.state.sidebarVisible == false && root.sidebarProgress == 0
+
+        // canReveal: sidebar collapsed, progress 0, no buttons pressed
+        let canReveal = store.state.sidebarVisible == false && root.sidebarProgress == 0 && NSEvent.pressedMouseButtons == 0
+
+        // suppressHide: dragging, menu tracking, or visible child window
         let suppressHide = mouseDownInside || menuTracking || hasVisibleChildWindow(window)
 
-        edgeReveal.update(pointerX: pointerX, now: now, isEnabled: canReveal, suppressHide: suppressHide, canReveal: canReveal)
-
-        // Track drag-in: button down while pointer is over the panel area.
-        if NSEvent.pressedMouseButtons != 0, pointerX >= 0, pointerX <= 250 + 12 {
-            mouseDownInside = true
-        }
+        edgeReveal.update(pointerX: pointerX, now: now, isEnabled: isEnabled, suppressHide: suppressHide, canReveal: canReveal)
 
         // Schedule one-shot hide timer if a deadline was set.
         if let deadline = edgeReveal.hideDeadline, now < deadline {
             scheduleRevealHide(deadline)
         }
 
+        // Start/stop the 0.1s poll timer
+        if edgeReveal.isRevealed {
+            startRevealPollTimer()
+        } else {
+            revealPollTimer?.invalidate()
+            revealPollTimer = nil
+        }
+
         root.setRevealVisible(edgeReveal.isRevealed, animated: true)
+    }
+
+    private func startRevealPollTimer() {
+        revealPollTimer?.invalidate()
+        let pollTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self, let window else { return }
+            let point = window.mouseLocationOutsideOfEventStream
+            let pointerX: Double?
+            if window.contentView?.bounds.contains(point) == false {
+                pointerX = nil
+            } else {
+                pointerX = Double(point.x)
+            }
+            self.runEdgeRevealUpdate(pointerX: pointerX)
+        }
+        revealPollTimer = pollTimer
+        RunLoop.main.add(pollTimer, forMode: .common)
     }
 
     private func scheduleRevealHide(_ deadline: Double) {
@@ -312,17 +397,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func onRevealHideTimer() {
         guard let window else { return }
-        let now = CACurrentMediaTime()
-        let canReveal = store.state.sidebarVisible == false
-        let suppressHide = mouseDownInside || menuTracking || hasVisibleChildWindow(window)
-
-        edgeReveal.update(pointerX: nil, now: now, isEnabled: canReveal, suppressHide: suppressHide, canReveal: canReveal)
-        root.setRevealVisible(edgeReveal.isRevealed, animated: true)
+        // Sample real pointer position instead of passing nil
+        let point = window.mouseLocationOutsideOfEventStream
+        let pointerX: Double?
+        if window.contentView?.bounds.contains(point) == false {
+            pointerX = nil
+        } else {
+            pointerX = Double(point.x)
+        }
+        runEdgeRevealUpdate(pointerX: pointerX)
     }
 
     private func hasVisibleChildWindow(_ window: NSWindow) -> Bool {
+        // Check sheets
         for child in window.sheets {
             if child.isVisible && child != window { return true }
+        }
+        // Check child windows
+        for child in (window.childWindows ?? []) {
+            if child.isVisible && child != window { return true }
+        }
+        // Check Popover windows
+        for appWindow in NSApp.windows {
+            if appWindow.className.contains("Popover"), appWindow.isVisible {
+                return true
+            }
         }
         return false
     }
@@ -334,6 +433,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             blue: store.currentSpace.theme.top.b,
             alpha: 1.0
         )
+        root.panelTheme = store.currentSpace.theme
     }
 }
 
@@ -359,9 +459,19 @@ final class RootView: NSView {
     /// 0…1 progress of the edge-reveal panel animation.
     private(set) var revealProgress: CGFloat = 0
     private var revealAnimation: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
-    private let revealAnimationDuration: CFTimeInterval = 0.22
+    /// Flag to keep sidebar at x=0 during pinFromReveal animation.
+    private var pinningFromReveal = false
+    /// Direction of the current reveal animation (for duration/easing selection).
+    private var revealDirection: Direction?
+    private enum Direction { case show, hide }
+
+    /// Background view for the edge-reveal panel with gradient and shadow.
+    var panelBackground: NSView?
+
     /// Background color for the edge-reveal panel, derived from the current Space's theme.
     var themeBackgroundColor: NSColor? = NSColor(red: 0.15, green: 0.14, blue: 0.18, alpha: 1.0)
+    /// Current space theme for the panel background gradient.
+    var panelTheme: SpaceTheme?
 
     func setSidebarVisible(_ visible: Bool, animated: Bool) {
         let target: CGFloat = visible ? 1 : 0
@@ -381,6 +491,7 @@ final class RootView: NSView {
     /// Show or hide the edge-reveal floating panel.
     func setRevealVisible(_ visible: Bool, animated: Bool) {
         let target: CGFloat = visible ? 1 : 0
+        revealDirection = visible ? .show : .hide
         guard animated, window != nil else {
             revealProgress = target
             needsLayout = true
@@ -406,12 +517,31 @@ final class RootView: NSView {
             if t >= 1 { animation = nil } else { sidebarDone = false }
         }
 
-        // Reveal animation
+        // Reveal animation with direction-dependent duration and easing
         if let a = revealAnimation {
-            let t = min(1, (now - a.start) / revealAnimationDuration)
-            let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2  // ease in-out
-            revealProgress = a.from + (a.to - a.from) * CGFloat(eased)
-            if t >= 1 { revealAnimation = nil } else { revealDone = false }
+            let duration: CFTimeInterval
+            let easing: (CGFloat) -> CGFloat
+            if revealDirection == .show {
+                // 0.22s ease-out: 1 - pow(1 - t, 3)
+                duration = 0.22
+                easing = { t in 1 - pow(1 - t, 3) }
+            } else {
+                // 0.18s ease-in: t * t * t
+                duration = 0.18
+                easing = { t in t * t * t }
+            }
+            let t = min(1, (now - a.start) / duration)
+            revealProgress = a.from + (a.to - a.from) * CGFloat(easing(t))
+            if t >= 1 {
+                revealAnimation = nil
+                revealDirection = nil
+                // Clear pinning flag when reveal animation ends
+                if revealProgress == 0 {
+                    pinningFromReveal = false
+                }
+            } else {
+                revealDone = false
+            }
         }
 
         needsLayout = true
@@ -419,6 +549,29 @@ final class RootView: NSView {
 
         if sidebarDone && revealDone {
             link.invalidate(); displayLink = nil
+        }
+    }
+
+    // MARK: Pin from reveal
+
+    func pinFromReveal() {
+        revealProgress = 0
+        revealAnimation = nil
+        revealDirection = nil
+        pinningFromReveal = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+
+        // Animate sidebarProgress 0→1 like setSidebarVisible
+        let target: CGFloat = 1
+        guard window != nil else {
+            sidebarProgress = target
+            return
+        }
+        animation = (sidebarProgress, target, CACurrentMediaTime())
+        if displayLink == nil {
+            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
+            displayLink?.add(to: .main, forMode: .common)
         }
     }
 
@@ -433,24 +586,42 @@ final class RootView: NSView {
         let p = sidebarProgress
         let sw = sidebarWidth * p
         let rp = revealProgress
+        let sidebarCollapsed = p == 0
+
+        // Update panel background layer colors from current theme
+        updatePanelBackground()
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
-        if rp > 0 && p == 0 {
+        if rp > 0 && sidebarCollapsed {
             let slideOffset = -sidebarWidth * (1 - rp)
             sidebar?.frame = NSRect(x: slideOffset, y: 0, width: sidebarWidth, height: bounds.height)
             sidebar?.isHidden = false
             sidebar?.alphaValue = Double(rp)
-            // Shadow and rounded right corners on the hosting view's layer.
-            sidebar?.wantsLayer = true
-            sidebar?.layer?.cornerRadius = 12
-            sidebar?.layer?.cornerCurve = .continuous
-            sidebar?.layer?.masksToBounds = false
-            sidebar?.layer?.shadowColor = NSColor.black.cgColor
-            sidebar?.layer?.shadowOpacity = 0.15
-            sidebar?.layer?.shadowRadius = 8
-            sidebar?.layer?.shadowOffset = CGSize(width: 2, height: 0)
-            // Theme-colored background so the transparent sidebar content is readable over the page.
-            sidebar?.layer?.backgroundColor = themeBackgroundColor?.cgColor
+
+            // Panel background: same frame, sits below sidebar in z-order
+            let panelFrame = NSRect(x: slideOffset, y: 0, width: sidebarWidth, height: bounds.height)
+            panelBackground?.frame = panelFrame
+            panelBackground?.isHidden = false
+            panelBackground?.alphaValue = Double(rp)
+
+            // Z-order: move sidebar above findBar and below sidebarToggle
+            // Only reorder when the order actually needs to change
+            reorderSubviewsForReveal()
+        } else if pinningFromReveal {
+            // During pinFromReveal: sidebar stays at x=0, alpha=1, no shadow/corner/background
+            sidebar?.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+            sidebar?.isHidden = false
+            sidebar?.alphaValue = 1
+            sidebar?.layer?.shadowColor = nil
+            sidebar?.layer?.shadowOpacity = 0
+            sidebar?.layer?.cornerRadius = 0
+            sidebar?.layer?.backgroundColor = nil
+
+            // Panel background hidden during pin animation
+            panelBackground?.isHidden = true
+
+            // Z-order: sidebar above findBar, below toggle
+            reorderSubviewsForReveal()
         } else {
             // Normal sidebar layout.
             sidebar?.layer?.shadowColor = nil
@@ -460,6 +631,27 @@ final class RootView: NSView {
             sidebar?.frame = NSRect(x: -sidebarWidth * (1 - p), y: 0, width: sidebarWidth, height: bounds.height)
             sidebar?.isHidden = p == 0
             sidebar?.alphaValue = 1
+
+            // Panel background hidden when not revealed
+            panelBackground?.isHidden = true
+
+            // Z-order: move sidebar back below webCard (normal order)
+            if let sidebar = sidebar, let webCard = webCard, sidebar.superview === self {
+                let sidebarIdx = self.subviews.firstIndex(of: sidebar) ?? -1
+                let webCardIdx = self.subviews.firstIndex(of: webCard) ?? -1
+                if sidebarIdx > webCardIdx {
+                    // sidebar is currently above webCard; move it below webCard
+                    sidebar.removeFromSuperview()
+                    self.addSubview(sidebar, positioned: .below, relativeTo: webCard)
+                }
+            }
+        }
+
+        // Toggle hidden rule: hide when revealProgress == 1 and sidebarProgress == 0
+        if rp == 1 && p == 0 {
+            sidebarToggle?.isHidden = true
+        } else {
+            sidebarToggle?.isHidden = p == 1 && rp == 0
         }
 
         sidebarToggle?.frame = toggleFrame
@@ -469,7 +661,7 @@ final class RootView: NSView {
         } else {
             sidebarToggle?.alphaValue = 1 - p  // fades in as the sidebar's own copy slides away
         }
-        sidebarToggle?.isHidden = p == 1 && rp == 0
+
         // With the sidebar hidden the traffic lights float over the top-left, so
         // the page starts below them instead of underneath.
         let top = inset + (34 - inset) * (1 - p)
@@ -480,6 +672,39 @@ final class RootView: NSView {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
         }
+    }
+
+    /// Reorder subviews for reveal: sidebar above findBar, below sidebarToggle.
+    /// Falls back to normal order (sidebar below webCard) when not revealed.
+    private func reorderSubviewsForReveal() {
+        guard let sidebar = sidebar, let findBar = findBar, let toggle = sidebarToggle,
+              sidebar.superview === self, findBar.superview === self, toggle.superview === self else {
+            return
+        }
+
+        let sidebarIdx = self.subviews.firstIndex(of: sidebar) ?? -1
+        let findBarIdx = self.subviews.firstIndex(of: findBar) ?? -1
+        let toggleIdx = self.subviews.firstIndex(of: toggle) ?? -1
+
+        // Check if sidebar is in the correct position: above findBar, below toggle
+        let inRevealOrder = sidebarIdx > findBarIdx && sidebarIdx < toggleIdx
+
+        if !inRevealOrder {
+            // Remove and reinsert at correct position (above findBar, below toggle)
+            sidebar.removeFromSuperview()
+            self.addSubview(sidebar, positioned: .above, relativeTo: findBar)
+        }
+    }
+
+    /// Update the panel background gradient layer from the current theme.
+    private func updatePanelBackground() {
+        guard let panel = panelBackground, let layer = panel.layer as? CAGradientLayer, let theme = panelTheme else { return }
+
+        CATransaction.setDisableActions(true)
+        layer.colors = [
+            NSColor(red: theme.top.r, green: theme.top.g, blue: theme.top.b, alpha: 1.0).cgColor,
+            NSColor(red: theme.bottom.r, green: theme.bottom.g, blue: theme.bottom.b, alpha: 1.0).cgColor
+        ]
     }
 }
 
