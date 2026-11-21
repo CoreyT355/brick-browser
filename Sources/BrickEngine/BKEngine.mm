@@ -736,6 +736,16 @@ class BKClient : public BKBaseClient,
 - (void)setAudioMuted:(BOOL)muted { if (_browser) _browser->GetHost()->SetAudioMuted(muted); }
 - (BOOL)isAudioMuted { return _browser ? _browser->GetHost()->IsAudioMuted() : NO; }
 
+- (void)evaluateWithUserGesture:(NSString *)expression {
+  if (!_browser) return;
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetString("expression", expression.UTF8String);
+  params->SetBool("userGesture", true);
+  params->SetBool("awaitPromise", false);
+  params->SetBool("returnByValue", false);
+  _browser->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
+}
+
 - (void)showDevTools {
   if (!_browser) return;
   CefWindowInfo info;  // default: CEF creates its own window

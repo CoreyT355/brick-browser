@@ -148,6 +148,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if shownTab == nil, let id = store.selectedItemID { store.select(id) }
     }
 
+    // MARK: Auto picture-in-picture
+
+    /// Tabs whose video we popped out ourselves; a PiP window the user opened is never closed for them.
+    private var autoPiPTabs = Set<ObjectIdentifier>()
+
+    /// Largest playing video that allows PiP. Sets a page flag once PiP really started, cleared when it ends,
+    /// so exitPiPScript only ever closes a window this feature opened.
+    private static let enterPiPScript = """
+    (() => { try {
+      if (document.pictureInPictureElement) return;
+      const vs = [...document.querySelectorAll('video')].filter(v =>
+        !v.paused && !v.ended && v.videoWidth > 0 && v.videoHeight > 0 && !v.disablePictureInPicture);
+      vs.sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight);
+      const v = vs[0];
+      if (!v) return;
+      v.requestPictureInPicture().then(() => {
+        window.__brickAutoPiP = true;
+        v.addEventListener('leavepictureinpicture', () => { window.__brickAutoPiP = false; }, { once: true });
+      }).catch(() => {});
+    } catch (e) {} })()
+    """
+
+    private static let exitPiPScript = """
+    (() => { try {
+      if (window.__brickAutoPiP && document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+      window.__brickAutoPiP = false;
+    } catch (e) {} })()
+    """
+
     // MARK: Page swipe navigation
 
     private var overscroll = OverscrollTracker()
@@ -178,12 +207,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard tab !== shownTab else { tab?.activate(); return }
         if !findHost.isHidden { closeFind() }
         if let old = shownTab {
+            // Switching tabs inside Brick (not the app losing focus): pop playing video out.
+            if BrickSettings.shared.autoPictureInPicture, store.isPlayingVideo(old) {
+                old.evaluate(withUserGesture: Self.enterPiPScript)
+                autoPiPTabs.insert(ObjectIdentifier(old))
+            }
             old.deactivate()
             old.view.removeFromSuperview()
         }
         shownTab = tab
         emptyState.isHidden = tab != nil
         guard let tab else { return }
+        if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
         tab.view.frame = webCard.bounds
         tab.view.autoresizingMask = [.width, .height]
         webCard.addSubview(tab.view)

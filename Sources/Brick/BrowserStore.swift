@@ -504,6 +504,11 @@ extension BrowserStore: BKTabDelegate {
         openTab(url, foreground: foreground)
     }
 
+    /// Whether the page in this tab is currently playing video.
+    func isPlayingVideo(_ tab: BKTab) -> Bool {
+        id(for: tab).flatMap { live[$0]?.isPlayingVideo } ?? false
+    }
+
     func tabDidStartNavigation(_ tab: BKTab) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].blocked = 0

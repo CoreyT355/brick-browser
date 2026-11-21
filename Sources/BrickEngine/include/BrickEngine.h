@@ -90,6 +90,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (double)zoomLevel;
 /// Mutes or unmutes the whole tab.
 - (void)setAudioMuted:(BOOL)muted;
+/// Runs JavaScript in the page's main frame as if the user had just interacted (DevTools Runtime.evaluate
+/// with userGesture). Fire and forget.
+- (void)evaluateWithUserGesture:(NSString *)expression;
 @property (nonatomic, readonly) BOOL isAudioMuted;
 - (void)showDevTools;
 /// `findNext` NO starts a new search (typing); YES steps to the next/previous match.

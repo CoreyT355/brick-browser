@@ -49,6 +49,9 @@ struct SettingsView: View {
             }
             Text("Tabs in Today that you haven't touched for this long move to the archive.")
                 .font(.caption).foregroundStyle(.secondary)
+            Toggle("Automatic Picture in Picture", isOn: $settings.autoPictureInPicture)
+            Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }

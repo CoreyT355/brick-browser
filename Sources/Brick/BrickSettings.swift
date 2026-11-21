@@ -14,11 +14,17 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(archiveAfterHours, forKey: "settings.archiveAfterHours") }
     }
 
+    /// Pop playing video out into picture-in-picture when switching away from its tab.
+    @Published var autoPictureInPicture: Bool {
+        didSet { defaults.set(autoPictureInPicture, forKey: "settings.autoPictureInPicture") }
+    }
+
     private let defaults = UserDefaults.standard
 
     private init() {
         searchEngine = defaults.string(forKey: "settings.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .google
         let hours = defaults.object(forKey: "settings.archiveAfterHours") as? Int ?? 12
+        autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
     }
 }
