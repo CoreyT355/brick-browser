@@ -48,6 +48,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openExternal(_ url: URL) {
+        let settings = BrickSettings.shared
+        let spaceIDs = Set(store.state.spaces.map(\.id))
+        let routed = routeSpace(for: url.absoluteString, rules: settings.airTrafficRules, existingSpaces: spaceIDs)
+            ?? settings.airTrafficFallback.flatMap { spaceIDs.contains($0) ? $0 : nil }
+        if let spaceID = routed,
+           let controller = [main].compactMap({ $0 }).first(where: { !$0.store.isPrivate }) ?? controllers.first(where: { !$0.store.isPrivate }),
+           let index = store.state.spaces.firstIndex(where: { $0.id == spaceID }) {
+            let session = controller.session
+            session.selectSpace(at: index)
+            let item = store.insertTab(url: url.absoluteString, in: spaceID)
+            DispatchQueue.main.async { session.select(item.id) }  // after the space switch lands
+            controller.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         let little = LittleWindowController(url: url.absoluteString, store: store)
         little.onClose = { [weak self] lw in self?.littleWindows.removeAll { $0 === lw } }
         littleWindows.append(little)

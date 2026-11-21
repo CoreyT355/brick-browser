@@ -36,6 +36,7 @@ struct SettingsView: View {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
             ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
+            AirTrafficSettingsTab(store: store).tabItem { Label("Air Traffic Control", systemImage: "airplane") }
             BoostsSettingsTab(store: store).tabItem { Label("Boosts", systemImage: "paintbrush.pointed") }
         }
         .frame(width: 520, height: 360)
@@ -184,6 +185,50 @@ struct BoostsSettingsTab: View {
                     Button("Edit") { BoostEditorController.show(boost: boost, site: boost.site, store: store) }
                     Button("Delete", role: .destructive) { boosts.delete(boost.id) }
                 }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Rules that send links from other apps to a space.
+struct AirTrafficSettingsTab: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject private var settings = BrickSettings.shared
+
+    var body: some View {
+        let spaces = store.state.spaces
+        Form {
+            Text("Links opened from other apps go to the first matching rule. Use “example.com”, “*.example.com” (subdomains only), or a URL starting with https://.")
+                .font(.caption).foregroundStyle(.secondary)
+            List {
+                ForEach($settings.airTrafficRules) { $rule in
+                    HStack {
+                        Toggle("", isOn: $rule.enabled).labelsHidden()
+                        TextField("example.com", text: $rule.pattern).textFieldStyle(.roundedBorder)
+                        Picker("", selection: $rule.spaceID) {
+                            ForEach(spaces) { Text("\($0.icon) \($0.name)").tag($0.id) }
+                            if !spaces.contains(where: { $0.id == rule.spaceID }) { Text("Deleted space").tag(rule.spaceID) }
+                        }
+                        .labelsHidden().frame(width: 140)
+                        if !isValidPattern(rule.pattern) {
+                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help("Invalid pattern — ignored")
+                        } else if !spaces.contains(where: { $0.id == rule.spaceID }) {
+                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help("This space was deleted — rule ignored")
+                        }
+                        Button { settings.airTrafficRules.removeAll { $0.id == rule.id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                .onMove { settings.airTrafficRules.move(fromOffsets: $0, toOffset: $1) }
+            }
+            .frame(minHeight: 160)
+            Button("Add Rule") {
+                if let first = spaces.first { settings.airTrafficRules.append(AirTrafficRule(pattern: "", spaceID: first.id)) }
+            }
+            Picker("Other links", selection: $settings.airTrafficFallback) {
+                Text("Open in Little window").tag(UUID?.none)
+                ForEach(spaces) { Text("Open in \($0.icon) \($0.name)").tag(UUID?.some($0.id)) }
             }
         }
         .formStyle(.grouped)

@@ -19,11 +19,22 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(autoPictureInPicture, forKey: "settings.autoPictureInPicture") }
     }
 
+    /// Air Traffic Control: rules for links opened from other apps, top to bottom.
+    @Published var airTrafficRules: [AirTrafficRule] {
+        didSet { defaults.set(try? JSONEncoder().encode(airTrafficRules), forKey: "settings.airTrafficRules") }
+    }
+    /// Where unmatched external links go: a space, or nil for the Little window.
+    @Published var airTrafficFallback: UUID? {
+        didSet { defaults.set(airTrafficFallback?.uuidString, forKey: "settings.airTrafficFallback") }
+    }
+
     private let defaults = UserDefaults.standard
 
     private init() {
         searchEngine = defaults.string(forKey: "settings.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .google
         let hours = defaults.object(forKey: "settings.archiveAfterHours") as? Int ?? 12
+        airTrafficRules = defaults.data(forKey: "settings.airTrafficRules").flatMap { try? JSONDecoder().decode([AirTrafficRule].self, from: $0) } ?? []
+        airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
     }
