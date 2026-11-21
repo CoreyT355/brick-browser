@@ -447,6 +447,15 @@ final class BrowserStore: NSObject, ObservableObject {
         return item
     }
 
+    /// A new empty easel at the top of Today in `spaceID`.
+    @discardableResult
+    func newEasel(in spaceID: UUID) -> SidebarItem {
+        let item = SidebarItem(title: "Untitled Easel", kind: .easel(EaselData()))
+        let index = state.spaces.firstIndex { $0.id == spaceID } ?? 0
+        state.spaces[index].today.insert(item, at: 0)
+        return item
+    }
+
     /// The sidebar title follows the note's first line unless the user renamed it.
     func noteTextChanged(_ id: UUID, text: String) {
         guard let note = item(id)?.noteData, !note.fixedTitle else { return }
@@ -454,20 +463,26 @@ final class BrowserStore: NSObject, ObservableObject {
         if item(id)?.title != title { mutateItem(id) { $0.title = title } }
     }
 
-    /// Deletes a note item and moves its file to the Trash.
-    func deleteNote(_ id: UUID) {
-        guard let note = item(id)?.noteData else { return }
+    /// Deletes a note or easel item and moves its files to the Trash.
+    func deleteDocument(_ id: UUID) {
+        guard let item = item(id), item.isDocument else { return }
         let neighbor = neighborForClose(of: id)
         _ = removeItem(id)
-        NoteFiles.trash(note.id)
+        trashFiles(of: item)
         repairSelections(id, replacement: neighbor)
+    }
+
+    /// Moves the files behind a note or easel to the Trash.
+    func trashFiles(of item: SidebarItem) {
+        if let note = item.noteData { NoteFiles.trash(note.id) }
+        if let easel = item.easelData { EaselFiles.trash(easel.id) }
     }
 
     /// ⌘W (WindowSession.closeSelected). Today tabs are archived; pinned/favorites are unloaded and reset.
     func close(_ id: UUID) {
         guard let loc = location(of: id) else { return }
-        // Notes are never closed away (that would lose them); they leave via Delete Note.
-        if item(id)?.noteData != nil { repairSelections(id, replacement: neighborForClose(of: id)); return }
+        // Notes and easels are never closed away (that would lose them); they leave via Delete.
+        if item(id)?.isDocument == true { repairSelections(id, replacement: neighborForClose(of: id)); return }
         if let split = item(id)?.splitData {  // closing a split closes its tabs
             for child in split.children { close(child.id) }
             return

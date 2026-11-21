@@ -66,7 +66,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installEdgeReveal()
         root.panelTheme = session.currentSpace.theme
         session.onShowTabs = { [weak self] tabs, focused in self?.show(tabs, focused: focused) }
-        session.onShowNote = { [weak self] note in self?.showNote(note) }
+        session.onShowDocument = { [weak self] doc in self?.showDocument(doc) }
         paneOverlay.frame = webCard.bounds
         paneOverlay.onDrop = { [weak self] id, index in
             guard let self, let row = self.session.selectedRowID else { return }
@@ -93,7 +93,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        flushNote()
+        flushDocuments()
         if store.activeSession === session { store.activeSession = store.sessions.first { $0 !== session } }
         onClose?(self)
     }
@@ -437,34 +437,52 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandBar.show(over: window, editingCurrentURL: editingCurrentURL)
     }
 
-    // MARK: Notes
+    // MARK: Notes and easels
 
     private var noteEditor: NoteEditorView?
+    private var easelView: EaselView?
 
-    /// Shows a note's editor in the card (nil removes it). Saves the note being left.
-    private func showNote(_ note: SidebarItem?) {
-        if let current = noteEditor, current.noteID == note?.noteData?.id { return }
+    private func itemExists(_ predicate: (SidebarItem) -> Bool) -> Bool {
+        store.state.favorites.flattenedRows.contains(where: predicate)
+            || store.state.spaces.contains { ($0.pinned + $0.today).flattenedRows.contains(where: predicate) }
+    }
+
+    /// Shows a note's editor or an easel's canvas in the card (nil removes it). Saves the one being left.
+    private func showDocument(_ doc: SidebarItem?) {
+        if let current = noteEditor, current.noteID == doc?.noteData?.id { return }
+        if let current = easelView, current.easelID == doc?.easelData?.id { return }
         if let old = noteEditor {
-            old.tearDown(save: store.state.spaces.contains { ($0.pinned + $0.today).flattenedRows.contains { $0.noteData?.id == old.noteID } }
-                         || store.state.favorites.flattenedRows.contains { $0.noteData?.id == old.noteID })
+            old.tearDown(save: itemExists { $0.noteData?.id == old.noteID })
             noteEditor = nil
         }
-        guard let note, let data = note.noteData else {
+        if let old = easelView {
+            old.tearDown(save: itemExists { $0.easelData?.id == old.easelID })
+            easelView = nil
+        }
+        guard let doc else {
             emptyState.isHidden = !shownPanes.isEmpty
             return
         }
         if !findHost.isHidden { closeFind() }
         emptyState.isHidden = true
-        let editor = NoteEditorView(noteID: data.id, frame: webCard.bounds)
-        editor.onTextChange = { [weak self] text in self?.store.noteTextChanged(note.id, text: text) }
-        editor.onOpenLink = { [weak self] url in self?.session.openTab(url.absoluteString) }
-        webCard.addSubview(editor, positioned: .above, relativeTo: nil)
-        noteEditor = editor
-        editor.focus()
+        if let data = doc.noteData {
+            let editor = NoteEditorView(noteID: data.id, frame: webCard.bounds)
+            editor.onTextChange = { [weak self] text in self?.store.noteTextChanged(doc.id, text: text) }
+            editor.onOpenLink = { [weak self] url in self?.session.openTab(url.absoluteString) }
+            webCard.addSubview(editor, positioned: .above, relativeTo: nil)
+            noteEditor = editor
+            editor.focus()
+        } else if let data = doc.easelData {
+            let view = EaselView(easelID: data.id, frame: webCard.bounds)
+            view.onOpenLink = { [weak self] url in self?.session.openTab(url.absoluteString) }
+            webCard.addSubview(view, positioned: .above, relativeTo: nil)
+            easelView = view
+            window?.makeFirstResponder(view.documentView)
+        }
     }
 
-    /// Saves the open note (quit, window close).
-    func flushNote() { noteEditor?.saveNow() }
+    /// Saves the open note or easel (quit, window close).
+    func flushDocuments() { noteEditor?.saveNow(); easelView?.saveNow() }
 
     // MARK: Capture
 
@@ -485,7 +503,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             } ?? .zero
             tab.captureRegion(css, fullPage: fullPage) { [weak self] image in
                 guard let self, let image, CaptureStore.save(image) != nil else { NSSound.beep(); return }
-                CaptureToast.show(in: self.webCard) { (NSApp.delegate as? AppDelegate)?.showLibrary(.captures) }
+                let space = self.session.currentSpace
+                let easels: [(title: String, id: UUID)] = (space.pinned + space.today).flattenedRows.compactMap { row in
+                    row.easelData.map { (title: row.title, id: $0.id) }
+                }
+                CaptureToast.show(in: self.webCard, easels: easels, addToEasel: { EaselFiles.append(image, to: $0) }) {
+                    (NSApp.delegate as? AppDelegate)?.showLibrary(.captures)
+                }
             }
         }
         webCard.addSubview(overlay, positioned: .above, relativeTo: nil)

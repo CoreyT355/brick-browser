@@ -74,12 +74,18 @@ struct NoteData: Codable, Hashable {
     }
 }
 
+/// A freeform canvas; its content lives in Easels/<id>/easel.json.
+struct EaselData: Codable, Hashable {
+    var id = UUID()
+}
+
 struct SidebarItem: Codable, Identifiable, Hashable {
     enum Kind: Codable, Hashable {
         case tab(TabData)
         case folder(FolderData)
         case split(SplitData)
         case note(NoteData)
+        case easel(EaselData)
     }
 
     var id = UUID()
@@ -103,6 +109,12 @@ struct SidebarItem: Codable, Identifiable, Hashable {
         if case .note(let n) = kind { return n }
         return nil
     }
+    var easelData: EaselData? {
+        if case .easel(let e) = kind { return e }
+        return nil
+    }
+    /// Notes and easels: documents shown in the page area instead of a web page.
+    var isDocument: Bool { noteData != nil || easelData != nil }
     var isFolder: Bool { if case .folder = kind { return true }; return false }
     var splitData: SplitData? {
         if case .split(let s) = kind { return s }
@@ -112,7 +124,7 @@ struct SidebarItem: Codable, Identifiable, Hashable {
     /// Children of a folder or split (empty for a tab).
     var childItems: [SidebarItem] {
         switch kind {
-        case .tab, .note: []
+        case .tab, .note, .easel: []
         case .folder(let f): f.children
         case .split(let s): s.children
         }
@@ -121,7 +133,7 @@ struct SidebarItem: Codable, Identifiable, Hashable {
     /// Replaces a folder's or split's children (no-op for a tab).
     mutating func setChildItems(_ children: [SidebarItem]) {
         switch kind {
-        case .tab, .note: break
+        case .tab, .note, .easel: break
         case .folder(var f): f.children = children; kind = .folder(f)
         case .split(var s): s.children = children; kind = .split(s)
         }
@@ -276,7 +288,7 @@ extension Array where Element == SidebarItem {
         flatMap { item -> [SidebarItem] in
             switch item.kind {
             case .tab: return [item]
-            case .note: return []
+            case .note, .easel: return []
             case .folder(let f): return f.children.allTabs
             case .split(let s): return s.children.allTabs
             }

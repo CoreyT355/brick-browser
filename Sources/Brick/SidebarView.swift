@@ -309,7 +309,8 @@ struct SidebarRow: View {
         case .tab: tabRow
         case .folder(let folder): folderRows(folder)
         case .split(let split): splitRow(split)
-        case .note: noteRow
+        case .note: documentRow(icon: "note.text")
+        case .easel: documentRow(icon: "scribble.variable")
         }
     }
 
@@ -368,9 +369,9 @@ struct SidebarRow: View {
         return store.location(of: item.id) != nil
     }
 
-    private var noteRow: some View {
+    private func documentRow(icon: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "note.text").font(.system(size: 13))
+            Image(systemName: icon).font(.system(size: 13))
                 .frame(width: 16, height: 16)
                 .foregroundStyle(isSelected ? palette.selectedInk : palette.icon)
             Text(item.title).lineLimit(1)
@@ -571,10 +572,10 @@ struct ItemMenu: View {
                 Button("Unload Tab") { store.unload(item.id) }
             }
         }
-        if item.noteData != nil {
+        if item.isDocument {
             switch store.location(of: item.id) {
-            case .today: Button("Pin Note") { store.togglePin(item.id) }
-            case .pinned: Button("Unpin Note") { store.togglePin(item.id) }
+            case .today: Button("Pin") { store.togglePin(item.id) }
+            case .pinned: Button("Unpin") { store.togglePin(item.id) }
             default: EmptyView()
             }
         }
@@ -588,11 +589,11 @@ struct ItemMenu: View {
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()
-        Button(item.isFolder ? "Delete Folder" : (item.splitData != nil ? "Close Split" : (item.noteData != nil ? "Delete Note" : "Close Tab")), role: .destructive) {
+        Button(item.isFolder ? "Delete Folder" : (item.splitData != nil ? "Close Split" : (item.isDocument ? (item.noteData != nil ? "Delete Note" : "Delete Easel") : "Close Tab")), role: .destructive) {
             if item.isFolder {
                 store.deleteFolder(item.id)
-            } else if item.noteData != nil {
-                store.deleteNote(item.id)
+            } else if item.isDocument {
+                store.deleteDocument(item.id)
             } else {
                 store.close(item.id)
             }
@@ -625,7 +626,7 @@ extension BrowserStore {
     func deleteFolder(_ id: UUID) {
         guard let folder = item(id), folder.isFolder else { return }
         for child in [folder].allTabs { unload(child.id) }
-        for note in [folder].flattenedRows.compactMap(\.noteData) { NoteFiles.trash(note.id) }
+        for doc in [folder].flattenedRows where doc.isDocument { trashFiles(of: doc) }
         for session in sessions where session.selectedItemID.map({ [folder].find($0) != nil }) == true { session.select(nil) }
         if state.favorites.remove(id) != nil { return }
         for i in state.spaces.indices {
