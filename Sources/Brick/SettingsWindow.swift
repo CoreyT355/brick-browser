@@ -35,6 +35,7 @@ struct SettingsView: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
+            AppearanceSettingsTab().tabItem { Label("Appearance", systemImage: "sidebar.right") }
             ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
             SyncSettingsTab().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
             AirTrafficSettingsTab(store: store).tabItem { Label("Air Traffic Control", systemImage: "airplane") }
@@ -272,5 +273,22 @@ struct SyncSettingsTab: View {
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
         if panel.runModal() == .OK, let url = panel.url { settings.syncFolder = url.path }
+    }
+}
+
+struct AppearanceSettingsTab: View {
+    @ObservedObject private var settings = BrickSettings.shared
+
+    var body: some View {
+        Form {
+            Picker("Sidebar position", selection: $settings.sidebarSide) {
+                Text("Left").tag(SidebarSide.left)
+                Text("Right").tag(SidebarSide.right)
+            }
+            .pickerStyle(.segmented)
+            Text("The window buttons stay at the top left either way.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
     }
 }

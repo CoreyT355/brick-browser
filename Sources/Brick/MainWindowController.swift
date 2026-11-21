@@ -34,6 +34,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var revealPollTimer: Timer?
     private var mouseDownInside = false
     private var menuTracking = false
+    private var sideSubscription: AnyCancellable?
     private var spaceChangeSubscription: AnyCancellable?
     private var menuBeginObserver: AnyCancellable?
     private var menuEndObserver: AnyCancellable?
@@ -119,6 +120,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let toggleSize = CollapsedChromeBar.height
         let toggleX = lights.maxX + 4
         root.chromeHeight = lights.centerY * 2
+        root.lightsMaxX = lights.maxX
         root.toggleFrame = NSRect(x: toggleX, y: lights.centerY - toggleSize / 2, width: CollapsedChromeBar.width, height: toggleSize)
         root.sidebar = NSHostingView(rootView: SidebarView(
             store: store,
@@ -178,6 +180,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         panelBg.layer?.addSublayer(gradient)
         panelBg.layer?.masksToBounds = false
         root.panelBackground = panelBg
+        root.setSide(BrickSettings.shared.sidebarSide, animated: false)
+        root.updatePanelCorners()
+        // Changing the setting slides every window's sidebar across.
+        sideSubscription = BrickSettings.shared.$sidebarSide.dropFirst().removeDuplicates().sink { [weak self] side in
+            DispatchQueue.main.async { self?.root.setSide(side, animated: true) }
+        }
 
         root.addSubview(root.background!)
         root.addSubview(root.sidebar!)
@@ -568,15 +576,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let fromTop = root.bounds.height - point.y
         let progress = root.sidebarProgress
         let sidebarEdge = root.sidebarWidth * progress
-        let clearOfControls = root.toggleFrame.maxX + 2  // traffic lights and the toggle
         let inBar: Bool
-        if point.x < sidebarEdge {
-            // Sidebar toolbar row: between the toggle and back/forward/reload (about 100pt wide).
-            inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
+        if root.side == .left {
+            let clearOfControls = root.toggleFrame.maxX + 2  // traffic lights and the toggle
+            if point.x < sidebarEdge {
+                // Sidebar toolbar row: between the toggle and back/forward/reload (about 100pt wide).
+                inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
+            } else {
+                // The strip above the page (taller when the sidebar is collapsed).
+                let cardTop = root.inset + (34 - root.inset) * (1 - progress)
+                inBar = fromTop < cardTop && point.x > clearOfControls
+            }
         } else {
-            // The strip above the page (taller when the sidebar is collapsed).
-            let cardTop = root.inset + (34 - root.inset) * (1 - progress)
-            inBar = fromTop < cardTop && point.x > clearOfControls
+            let sidebarLeft = root.bounds.width - sidebarEdge
+            if progress > 0, point.x >= sidebarLeft {
+                // Sidebar toolbar row: after the toggle, before back/forward/reload.
+                inBar = fromTop < root.chromeHeight && point.x > sidebarLeft + 8 + CollapsedChromeBar.height + 4 && point.x < root.bounds.width - 100
+            } else {
+                // The strip left of the sidebar and above the page; the collapsed chrome bar sits at its right end.
+                let collapsedBarLeft = root.bounds.width - root.toggleFrame.width - 14
+                inBar = fromTop < 34 && point.x > root.lightsMaxX + 2 && (progress > 0 || point.x < collapsedBarLeft)
+            }
         }
         guard inBar else { return false }
         if event.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: event) }
@@ -600,7 +620,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func handleGesture(_ event: NSEvent) {
         guard let window, event.window === window, window.isKeyWindow else { return }
         let sidebarEdge = sidebarVisible ? root.sidebarWidth : 0
-        let x = event.locationInWindow.x
+        // Distance from the sidebar's side of the window, so both sides share one comparison.
+        let x = CGFloat(edgeDistance(pointerX: Double(event.locationInWindow.x), boundsWidth: Double(root.bounds.width), side: root.side))
         switch event.type {
         case .swipe:
             // Swipe between pages (System Settings → Trackpad), over the page: left = forward, right = back.
@@ -662,7 +683,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mouseDownEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self else { return event }
             let sidebarWidth: CGFloat = 250
-            if self.edgeReveal.isRevealed && event.locationInWindow.x <= sidebarWidth {
+            let distance = CGFloat(edgeDistance(pointerX: Double(event.locationInWindow.x), boundsWidth: Double(self.root.bounds.width), side: self.root.side))
+            if self.edgeReveal.isRevealed && distance <= sidebarWidth {
                 self.mouseDownInside = true
             }
             return event
@@ -686,8 +708,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Shared update function: computes isEnabled, canReveal, suppressHide,
     /// calls edgeReveal.update, schedules hide timer, manages poll timer,
     /// and calls root.setRevealVisible.
-    private func runEdgeRevealUpdate(pointerX: Double?) {
+    private func runEdgeRevealUpdate(pointerX rawX: Double?) {
         guard let window else { return }
+        // The reveal logic works in distance from the sidebar's edge (the left or right edge of the window).
+        let pointerX = rawX.map { edgeDistance(pointerX: $0, boundsWidth: Double(root.bounds.width), side: root.side) }
         let now = CACurrentMediaTime()
 
         // isEnabled: sidebar must be collapsed (so a pin-open animation force-hides)
@@ -798,6 +822,32 @@ final class RootView: NSView {
     /// Height of the top bar row (the traffic lights' row).
     var chromeHeight: CGFloat = 32
 
+    /// Which window edge the sidebar is on; changing it slides everything across (blend 0 -> 1).
+    private(set) var side: SidebarSide = .left
+    private var previousSide: SidebarSide = .left
+    private var sideBlend: CGFloat = 1
+    private var sideAnimationStart: CFTimeInterval?
+    /// Right edge of the traffic lights (the window drag zone starts after it).
+    var lightsMaxX: CGFloat = 70
+
+    func setSide(_ new: SidebarSide, animated: Bool) {
+        guard new != side else { return }
+        previousSide = side
+        side = new
+        updatePanelCorners()
+        guard animated, window != nil else {
+            sideBlend = 1
+            needsLayout = true
+            return
+        }
+        sideBlend = 0
+        sideAnimationStart = CACurrentMediaTime()
+        if displayLink == nil {
+            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
+            displayLink?.add(to: .main, forMode: .common)
+        }
+    }
+
     /// 1 = sidebar fully shown, 0 = hidden, in between while it animates.
     private(set) var sidebarProgress: CGFloat = 1
     private var animation: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
@@ -856,6 +906,13 @@ final class RootView: NSView {
         let now = CACurrentMediaTime()
         var sidebarDone = true
         var revealDone = true
+        var sideDone = true
+
+        if let start = sideAnimationStart {
+            let t = min(1, (now - start) / animationDuration)
+            sideBlend = CGFloat(t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2)
+            if t >= 1 { sideAnimationStart = nil; sideBlend = 1 } else { sideDone = false }
+        }
 
         // Sidebar animation
         if let a = animation {
@@ -900,7 +957,7 @@ final class RootView: NSView {
         needsLayout = true
         layoutSubtreeIfNeeded()
 
-        if sidebarDone && revealDone {
+        if sidebarDone && revealDone && sideDone {
             link.invalidate(); displayLink = nil
         }
     }
@@ -937,22 +994,34 @@ final class RootView: NSView {
         super.layout()
         background?.frame = bounds
         let p = sidebarProgress
-        let sw = sidebarWidth * p
         let rp = revealProgress
         let sidebarCollapsed = p == 0
+
+        /// Frames for a given progress, blended between the previous and current side while the side animates.
+        func frames(progress: CGFloat) -> ChromeFrames {
+            let now = chromeFrames(bounds: bounds, side: side, sidebarWidth: sidebarWidth, progress: progress, inset: inset, revealWidth: 6)
+            guard sideBlend < 1 else { return now }
+            let before = chromeFrames(bounds: bounds, side: previousSide, sidebarWidth: sidebarWidth, progress: progress, inset: inset, revealWidth: 6)
+            func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
+                let t = sideBlend
+                return CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+                              width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+            }
+            return ChromeFrames(sidebar: mix(before.sidebar, now.sidebar), card: mix(before.card, now.card),
+                                revealZone: mix(before.revealZone, now.revealZone))
+        }
 
         // Update panel background layer colors from current theme
         updatePanelBackground()
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
         if rp > 0 && sidebarCollapsed {
-            let slideOffset = -sidebarWidth * (1 - rp)
-            sidebar?.frame = NSRect(x: slideOffset, y: 0, width: sidebarWidth, height: bounds.height)
+            let panelFrame = frames(progress: rp).sidebar
+            sidebar?.frame = panelFrame
             sidebar?.isHidden = false
             sidebar?.alphaValue = Double(rp)
 
             // Panel background: same frame, sits below sidebar in z-order
-            let panelFrame = NSRect(x: slideOffset, y: 0, width: sidebarWidth, height: bounds.height)
             panelBackground?.frame = panelFrame
             panelBackground?.isHidden = false
             panelBackground?.alphaValue = Double(rp)
@@ -961,8 +1030,8 @@ final class RootView: NSView {
             // Only reorder when the order actually needs to change
             reorderSubviewsForReveal()
         } else if pinningFromReveal {
-            // During pinFromReveal: sidebar stays at x=0, alpha=1, no shadow/corner/background
-            sidebar?.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+            // During pinFromReveal: sidebar stays at its edge, alpha=1, no shadow/corner/background
+            sidebar?.frame = frames(progress: 1).sidebar
             sidebar?.isHidden = false
             sidebar?.alphaValue = 1
             sidebar?.layer?.shadowColor = nil
@@ -981,7 +1050,7 @@ final class RootView: NSView {
             sidebar?.layer?.shadowOpacity = 0
             sidebar?.layer?.cornerRadius = 0
             sidebar?.layer?.backgroundColor = nil
-            sidebar?.frame = NSRect(x: -sidebarWidth * (1 - p), y: 0, width: sidebarWidth, height: bounds.height)
+            sidebar?.frame = frames(progress: p).sidebar
             sidebar?.isHidden = p == 0
             sidebar?.alphaValue = 1
 
@@ -1007,7 +1076,10 @@ final class RootView: NSView {
             sidebarToggle?.isHidden = p == 1 && rp == 0
         }
 
-        sidebarToggle?.frame = toggleFrame
+        // After the traffic lights on the left; top right (clear of the sidebar edge) when the sidebar is on the right.
+        var toggle = toggleFrame
+        if side == .right { toggle.origin.x = bounds.width - toggleFrame.width - 10 }
+        sidebarToggle?.frame = toggle
         // Fade the collapsed toggle out while the panel shows.
         if rp > 0 && p == 0 {
             sidebarToggle?.alphaValue = 1 - rp
@@ -1015,12 +1087,12 @@ final class RootView: NSView {
             sidebarToggle?.alphaValue = 1 - p  // fades in as the sidebar's own copy slides away
         }
 
-        // With the sidebar hidden the traffic lights float over the top-left, so
-        // the page starts below them instead of underneath.
-        let top = inset + (34 - inset) * (1 - p)
-        let left = sw + inset * (1 - p)
-        webCard?.frame = NSRect(x: left, y: top, width: bounds.width - left - inset,
-                                height: bounds.height - top - inset)
+        // The page starts below the traffic lights: with the sidebar hidden (they float over the top-left),
+        // and always when the sidebar is on the right (the strip above the page is the window's top bar).
+        let card = frames(progress: p).card
+        let leftTop = inset + (34 - inset) * (1 - p)
+        let top = side == .right ? 34 : leftTop
+        webCard?.frame = NSRect(x: card.minX, y: top, width: card.width, height: bounds.height - top - inset)
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
@@ -1047,6 +1119,14 @@ final class RootView: NSView {
             sidebar.removeFromSuperview()
             self.addSubview(sidebar, positioned: .above, relativeTo: findBar)
         }
+    }
+
+    /// The panel's rounded corners and shadow face the page, whichever side it is on.
+    func updatePanelCorners() {
+        guard let panel = panelBackground, let gradient = panel.layer?.sublayers?.first as? CAGradientLayer else { return }
+        CATransaction.setDisableActions(true)
+        gradient.maskedCorners = side == .left ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        panel.layer?.shadowOffset = CGSize(width: side == .left ? 2 : -2, height: 0)
     }
 
     /// Update the panel background gradient layer from the current theme.

@@ -28,6 +28,11 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(airTrafficFallback?.uuidString, forKey: "settings.airTrafficFallback") }
     }
 
+    /// Which window edge the sidebar sits on.
+    @Published var sidebarSide: SidebarSide {
+        didSet { defaults.set(sidebarSide.rawValue, forKey: "settings.sidebarSide") }
+    }
+
     /// Folder (in iCloud Drive, Dropbox…) used to sync spaces, pinned tabs, favorites, notes and easels; nil is off.
     @Published var syncFolder: String? {
         didSet { defaults.set(syncFolder, forKey: "settings.syncFolder") }
@@ -38,6 +43,7 @@ final class BrickSettings: ObservableObject {
     private init() {
         searchEngine = defaults.string(forKey: "settings.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .google
         let hours = defaults.object(forKey: "settings.archiveAfterHours") as? Int ?? 12
+        sidebarSide = defaults.string(forKey: "settings.sidebarSide").flatMap(SidebarSide.init(rawValue:)) ?? .left
         syncFolder = defaults.string(forKey: "settings.syncFolder")
         airTrafficRules = defaults.data(forKey: "settings.airTrafficRules").flatMap { try? JSONDecoder().decode([AirTrafficRule].self, from: $0) } ?? []
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))

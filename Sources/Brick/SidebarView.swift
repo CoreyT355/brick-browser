@@ -3,6 +3,7 @@ import SwiftUI
 struct SidebarView: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var session: WindowSession
+    @ObservedObject private var settings = BrickSettings.shared
     /// Height of the row that holds the window's traffic lights, and how far in the
     /// navigation buttons start (past the lights and the sidebar toggle).
     var chromeHeight: CGFloat = 28
@@ -111,11 +112,12 @@ struct SidebarView: View {
 
     private var toolbar: some View {
         let live = session.selectedItemID.flatMap { store.live[$0] }
+        let onRight = settings.sidebarSide == .right
         return HStack(spacing: 2) {
-            // Same row, and so the same level, as the traffic lights.
-            IconButton("sidebar.left", action: toggleSidebar)
+            // Left: the same row, and so the same level, as the traffic lights. Right: the lights are elsewhere.
+            IconButton(onRight ? "sidebar.right" : "sidebar.left", action: toggleSidebar)
                 .help("Toggle Sidebar  ⌘S")
-                .padding(.leading, lightsInset)
+                .padding(.leading, onRight ? 8 : lightsInset)
             Spacer(minLength: 4)
             IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { session.selectedTab?.goBack() }
             IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { session.selectedTab?.goForward() }
@@ -784,12 +786,13 @@ struct CollapsedChromeBar: View {
     static let width = IconButton.size * 4 + 2 * 3
     @ObservedObject var store: BrowserStore
     @ObservedObject var session: WindowSession
+    @ObservedObject private var settings = BrickSettings.shared
     let action: () -> Void
 
     var body: some View {
         let live = session.selectedItemID.flatMap { store.live[$0] }
         HStack(spacing: 2) {
-            IconButton("sidebar.left", action: action)
+            IconButton(settings.sidebarSide == .right ? "sidebar.right" : "sidebar.left", action: action)
                 .help("Toggle Sidebar  ⌘S")
             IconButton("chevron.left", disabled: !(live?.canGoBack ?? false)) { session.selectedTab?.goBack() }
             IconButton("chevron.right", disabled: !(live?.canGoForward ?? false)) { session.selectedTab?.goForward() }
