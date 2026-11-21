@@ -24,8 +24,10 @@ final class WindowSession: ObservableObject {
     /// +1 when the last switch moved to a later space, -1 to an earlier one; the sidebar slides that way.
     @Published private(set) var spaceDirection = 1
 
-    /// The window controller shows this tab (nil: empty state).
-    var onShowTab: ((BKTab?) -> Void)?
+    /// The window controller shows these tabs (empty: empty state): one for a tab, 2...4 for a split;
+    /// the index is the focused pane.
+    var onShowTabs: (([BKTab], Int) -> Void)?
+    private var lastPanes: [UUID] = []
     /// The page reported unconsumed horizontal wheel movement (positive = back).
     var onOverscroll: ((BKTab, Double) -> Void)?
 
@@ -51,7 +53,12 @@ final class WindowSession: ObservableObject {
 
     var spaceIndex: Int { store.state.spaces.firstIndex { $0.id == selectedSpaceID } ?? 0 }
     var currentSpace: Space { store.state.spaces[spaceIndex] }
-    var selectedItemID: UUID? { selectedItemBySpace[currentSpace.id] }
+    /// The selected sidebar row: a tab or a split.
+    var selectedRowID: UUID? { selectedItemBySpace[currentSpace.id] }
+    /// The tab that toolbar actions apply to: the selected tab, or a split's focused pane.
+    var selectedItemID: UUID? { selectedRowID.map(store.focusedPaneID(of:)) }
+    /// Every tab on screen in this window.
+    var shownTabIDs: Set<UUID> { Set(selectedRowID.map(store.paneIDs(of:)) ?? []) }
     var selectedTab: BKTab? { selectedItemID.flatMap { store.existingTab(for: $0) } }
 
     private var isPrimary: Bool { store.isPrimary(self) }
@@ -61,16 +68,54 @@ final class WindowSession: ObservableObject {
     func select(_ id: UUID?) {
         let space = currentSpace.id
         if let id {
+            // Selecting a tab that sits in a split selects the split and focuses that pane.
+            let row = store.rowID(containing: id)
+            if row != id, let index = store.paneIDs(of: row).firstIndex(of: id) { store.setFocus(row, index: index) }
             // A tab can only be on screen once: pull it out of any other window first.
-            store.displace(id, except: self)
-            selectedItemBySpace[space] = id
-            store.touch(id)
+            store.displace(row, except: self)
+            selectedItemBySpace[space] = row
+            store.touch(row)
         } else {
             selectedItemBySpace[space] = nil
         }
         mirrorToState()
-        onShowTab?(id.flatMap { store.tabFor($0, shownIn: space) })
+        showSelection()
     }
+
+    /// Focuses one pane of a split (and selects the split).
+    func focusPane(_ rowID: UUID, index: Int) {
+        store.setFocus(rowID, index: index)
+        if selectedRowID == rowID { showSelection() } else { select(rowID) }
+    }
+
+    /// Hands the window the tabs of the current selection.
+    func showSelection() {
+        let space = currentSpace.id
+        let row = selectedRowID
+        let ids = row.map(store.paneIDs(of:)) ?? []
+        let tabs = ids.compactMap { store.tabFor($0, shownIn: space) }
+        lastPanes = tabs.isEmpty ? [] : ids
+        let focused = row.flatMap { store.item($0)?.splitData?.focusedIndex } ?? 0
+        onShowTabs?(tabs, min(focused, max(0, tabs.count - 1)))
+    }
+
+    /// Re-shows the selection when its panes changed (a split lost a tab, a tab changed profile).
+    func refreshIfNeeded() {
+        guard let row = selectedRowID else {
+            if !lastPanes.isEmpty { showSelection() }
+            return
+        }
+        if store.paneIDs(of: row) != lastPanes { showSelection() }
+    }
+
+    /// A row id changed identity (a split dissolved into its last tab) or vanished (nil).
+    func replaceRow(_ old: UUID, with new: UUID?) {
+        for (space, row) in selectedItemBySpace where row == old { selectedItemBySpace[space] = new }
+        mirrorToState()
+        refreshIfNeeded()
+    }
+
+    func refresh() { showSelection() }
 
     func selectSpace(at index: Int) {
         guard store.state.spaces.indices.contains(index), index != spaceIndex else { return }
@@ -87,7 +132,7 @@ final class WindowSession: ObservableObject {
                 selectedItemBySpace[id] = nil
             }
             mirrorToState()
-            onShowTab?(selectedItemID.flatMap { store.tabFor($0, shownIn: id) })
+            showSelection()
         }
     }
 
@@ -170,6 +215,7 @@ final class WindowSession: ObservableObject {
                 selectedItemBySpace[space] = nil
             }
         }
+        refreshIfNeeded()
     }
 
     func spaceGone(_ id: UUID) {
@@ -178,7 +224,7 @@ final class WindowSession: ObservableObject {
         let fallback = store.state.spaces.first?.id ?? id
         selectedSpaceID = fallback
         mirrorToState()
-        onShowTab?(selectedItemID.flatMap { store.tabFor($0, shownIn: fallback) })
+        showSelection()
     }
 
     // MARK: Persistence mirror

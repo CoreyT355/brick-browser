@@ -151,7 +151,7 @@ struct SidebarView: View {
     private var favorites: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
             ForEach(store.state.favorites) { item in
-                let selected = session.selectedItemID == item.id
+                let selected = session.selectedRowID == item.id
                 Button { session.select(item.id) } label: {
                     Favicon(item: item, size: 20)
                         .frame(maxWidth: .infinity).frame(height: 44)
@@ -307,10 +307,59 @@ struct SidebarRow: View {
         switch item.kind {
         case .tab: tabRow
         case .folder(let folder): folderRows(folder)
+        case .split(let split): splitRow(split)
         }
     }
 
-    private var isSelected: Bool { session.selectedItemID == item.id }
+    private var isSelected: Bool { session.selectedRowID == item.id }
+
+    /// One row for a split: a favicon per pane (click one to focus it) and the focused pane's title.
+    private func splitRow(_ split: SplitData) -> some View {
+        let focused = split.focusedChild
+        let title = focused.map { store.live[$0.id]?.title ?? $0.title } ?? item.title
+        return HStack(spacing: 6) {
+            ForEach(Array(split.children.enumerated()), id: \.element.id) { i, child in
+                if i > 0 { Rectangle().fill(palette.divider).frame(width: 1, height: 16) }
+                Button { session.focusPane(item.id, index: i) } label: {
+                    Favicon(item: child, size: 16)
+                        .opacity(i == split.focusedIndex ? 1 : 0.6)
+                        .padding(3)
+                        .background(i == split.focusedIndex && isSelected ? palette.tileFill : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(child.title)
+            }
+            Text(title).lineLimit(1)
+                .fontWeight(isSelected ? .medium : .regular)
+                .foregroundStyle(isSelected ? palette.selectedInk : palette.primary)
+            Spacer(minLength: 0)
+            if hovering {
+                Button { store.close(item.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.7) : palette.secondary)
+                .help("Close split")
+            }
+        }
+        .padding(.leading, 8 + CGFloat(depth) * 14).padding(.trailing, 8)
+        .frame(height: 32)
+        .environment(\.colorScheme, isSelected ? .light : palette.colorScheme)
+        .background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isSelected ? palette.selectedFill : (hovering ? palette.hoverFill : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? palette.selectedStroke : .clear))
+                .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 3, y: 1)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { session.select(item.id) }
+        .onHover { hovering = $0 }
+        .draggable(item.id.uuidString)
+        .contextMenu { ItemMenu(store: store, session: session, item: item, onRename: onRename) }
+    }
 
     private var isPinnedHere: Bool {
         if case .today = store.location(of: item.id) { return false }
@@ -478,6 +527,14 @@ struct ItemMenu: View {
                     }
                 }
             }
+            // Temporary entry point until split view's own interactions land.
+            if let container = store.container(of: item.id), container.location != .favorites,
+               let at = container.items.firstIndex(where: { $0.id == item.id }),
+               container.items.indices.contains(at + 1), container.items[at + 1].tabData != nil {
+                Button("Split with Next Tab") {
+                    if let split = store.makeSplit([item.id, container.items[at + 1].id]) { session.select(split) }
+                }
+            }
             if store.isLoaded(item.id) {
                 Button("Unload Tab") { store.unload(item.id) }
             }
@@ -489,7 +546,7 @@ struct ItemMenu: View {
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()
-        Button(item.isFolder ? "Delete Folder" : "Close Tab", role: .destructive) {
+        Button(item.isFolder ? "Delete Folder" : (item.splitData != nil ? "Close Split" : "Close Tab"), role: .destructive) {
             if item.isFolder {
                 store.deleteFolder(item.id)
             } else {

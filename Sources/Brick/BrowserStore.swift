@@ -133,15 +133,17 @@ final class BrowserStore: NSObject, ObservableObject {
 
     func touch(_ id: UUID) { mutateItem(id) { $0.lastActiveAt = Date() } }
 
-    /// Whether a window other than `session` has this item selected (on screen).
+    /// Whether a window other than `session` has this row (or any of its tabs) on screen.
     func isShown(_ id: UUID, except session: WindowSession) -> Bool {
-        sessions.contains { $0 !== session && $0.selectedItemID == id }
+        let panes = Set(paneIDs(of: id))
+        return sessions.contains { $0 !== session && !$0.shownTabIDs.isDisjoint(with: panes) }
     }
 
-    /// Moves a tab out of every other window before `session` shows it.
+    /// Moves a row's tabs out of every other window before `session` shows them.
     func displace(_ id: UUID, except session: WindowSession) {
-        for other in sessions where other !== session && other.selectedItemID == id {
-            other.itemGone(id, replacement: neighborForClose(of: id))
+        let panes = Set(paneIDs(of: id))
+        for other in sessions where other !== session && !other.shownTabIDs.isDisjoint(with: panes) {
+            if let row = other.selectedRowID { other.itemGone(row, replacement: neighborForClose(of: row)) }
         }
     }
 
@@ -174,11 +176,100 @@ final class BrowserStore: NSObject, ObservableObject {
     }
 
     private func removeItem(_ id: UUID) -> SidebarItem? {
-        if let hit = state.favorites.remove(id) { return hit }
-        for i in state.spaces.indices {
-            if let hit = state.spaces[i].pinned.remove(id) ?? state.spaces[i].today.remove(id) { return hit }
+        var hit = state.favorites.remove(id)
+        if hit == nil {
+            for i in state.spaces.indices {
+                if let found = state.spaces[i].pinned.remove(id) ?? state.spaces[i].today.remove(id) { hit = found; break }
+            }
         }
-        return nil
+        if hit != nil { normalizeSplits() }
+        return hit
+    }
+
+    // MARK: Split view
+
+    /// The item ids on screen for a selection row: a split's panes, or the item itself.
+    func paneIDs(of rowID: UUID) -> [UUID] {
+        guard let split = item(rowID)?.splitData else { return [rowID] }
+        return split.children.map(\.id)
+    }
+
+    /// The pane that toolbar actions apply to: a split's focused child, else the item itself.
+    func focusedPaneID(of rowID: UUID) -> UUID {
+        item(rowID)?.splitData?.focusedChild?.id ?? rowID
+    }
+
+    /// The selection row for an item: the split that holds it, else the item itself.
+    func rowID(containing id: UUID) -> UUID {
+        for space in state.spaces {
+            for list in [space.pinned, space.today] {
+                for row in list.flattenedRows where row.splitData?.children.contains(where: { $0.id == id }) == true { return row.id }
+            }
+        }
+        return id
+    }
+
+    func setFocus(_ splitID: UUID, index: Int) {
+        mutateItem(splitID) { item in
+            if case .split(var s) = item.kind, s.children.indices.contains(index) { s.focusedIndex = index; item.kind = .split(s) }
+        }
+    }
+
+    /// Groups 2...4 tabs that sit in the same Today or pinned list into one split row, placed where the first was.
+    @discardableResult
+    func makeSplit(_ ids: [UUID]) -> UUID? {
+        guard (2...4).contains(ids.count), Set(ids).count == ids.count,
+              let first = container(of: ids[0]), first.location != .favorites else { return nil }
+        let items = ids.compactMap { item($0) }
+        guard items.count == ids.count, items.allSatisfy({ $0.tabData != nil }),
+              ids.allSatisfy({ container(of: $0)?.location == first.location && container(of: $0)?.parent == first.parent })
+        else { return nil }
+        let index = first.items.firstIndex { $0.id == ids[0] } ?? 0
+        for id in ids { _ = removeItem(id) }
+        let split = SidebarItem(title: items.map(\.title).joined(separator: " | "), kind: .split(SplitData(children: items)))
+        insert(split, at: first.location, folder: first.parent, index: index)
+        return split.id
+    }
+
+    /// Keeps the "2...4 tabs" invariant: a split left with one tab becomes that tab, with none it disappears;
+    /// focus and fractions follow.
+    private func normalizeSplits() {
+        var changedRows: [UUID: UUID?] = [:]  // split id -> replacement (nil: gone)
+        var didChange = false
+        func fix(_ items: inout [SidebarItem]) {
+            var i = 0
+            while i < items.count {
+                if case .split(var s) = items[i].kind {
+                    if s.children.count < 2 {
+                        changedRows[items[i].id] = s.children.first?.id
+                        didChange = true
+                        if let only = s.children.first { items[i] = only; i += 1 } else { items.remove(at: i) }
+                        continue
+                    }
+                    if s.fractions.count != s.children.count {
+                        s.fractions = normalizedFractions(Array(repeating: 1, count: s.children.count))
+                        didChange = true
+                    }
+                    if !s.children.indices.contains(s.focusedIndex) {
+                        s.focusedIndex = max(0, s.children.count - 1)
+                        didChange = true
+                    }
+                    items[i].kind = .split(s)
+                } else if case .folder(var f) = items[i].kind {
+                    fix(&f.children)
+                    items[i].kind = .folder(f)
+                }
+                i += 1
+            }
+        }
+        var next = state
+        fix(&next.favorites)
+        for i in next.spaces.indices { fix(&next.spaces[i].pinned); fix(&next.spaces[i].today) }
+        if didChange { state = next }
+        for session in sessions {
+            for (old, new) in changedRows { session.replaceRow(old, with: new) }
+            session.refreshIfNeeded()
+        }
     }
 
     /// The CEF tab backing an item, created on demand (browser itself is lazy).
@@ -227,7 +318,7 @@ final class BrowserStore: NSObject, ObservableObject {
         guard !isPrivate else { return }
         for id in ids {
             guard tabs[id] != nil else { continue }
-            let showers = sessions.filter { $0.selectedItemID == id }
+            let showers = sessions.filter { $0.shownTabIDs.contains(id) }
             let space = showers.first?.currentSpace.id
             // A favorite nobody shows is re-evaluated when it is next shown.
             if case .favorites? = location(of: id), space == nil { continue }
@@ -279,7 +370,11 @@ final class BrowserStore: NSObject, ObservableObject {
     /// ⌘W (WindowSession.closeSelected). Today tabs are archived; pinned/favorites are unloaded and reset.
     func close(_ id: UUID) {
         guard let loc = location(of: id) else { return }
-        let neighbor = neighborForClose(of: id)
+        if let split = item(id)?.splitData {  // closing a split closes its tabs
+            for child in split.children { close(child.id) }
+            return
+        }
+        let neighbor = neighborForClose(of: rowID(containing: id))
         unload(id)
         switch loc {
         case .today(let spaceID):
@@ -318,7 +413,7 @@ final class BrowserStore: NSObject, ObservableObject {
               let space = state.spaces.first(where: { $0.id == spaceID }),
               let i = space.today.firstIndex(where: { $0.id == id }) else { return nil }
         let today = space.today.map(\.id)
-        let shown = Set(sessions.compactMap(\.selectedItemID))
+        let shown = Set(sessions.compactMap(\.selectedRowID))
         let candidates = Array(today[(i + 1)...]) + today[..<i].reversed()
         return candidates.first { !shown.contains($0) }
     }
@@ -413,7 +508,15 @@ final class BrowserStore: NSObject, ObservableObject {
     func move(_ id: UUID, to destination: ItemLocation, folder: UUID? = nil, index: Int? = nil) {
         // A folder can't go into itself or one of its own subfolders (it would vanish with its tabs).
         if let folder, let moving = item(id), [moving].find(folder) != nil { return }
+        // Splits live in a space; they can't be favorites, and a split can't go inside a folder-less split.
+        if destination == .favorites, item(id)?.splitData != nil { return }
         guard let moved = removeItem(id) else { return }
+        insert(moved, at: destination, folder: folder, index: index)
+        applyProfile(to: [moved].allTabs.map(\.id))
+    }
+
+    /// Puts an item into a container (optionally inside a folder) at an index.
+    private func insert(_ moved: SidebarItem, at destination: ItemLocation, folder: UUID?, index: Int?) {
         func insert(into list: inout [SidebarItem]) {
             if let folder {
                 list.mutate(folder) { f in
@@ -434,7 +537,6 @@ final class BrowserStore: NSObject, ObservableObject {
         case .today(let s):
             if let i = state.spaces.firstIndex(where: { $0.id == s }) { insert(into: &state.spaces[i].today) }
         }
-        applyProfile(to: [moved].allTabs.map(\.id))
     }
 
     func addSpace() {
@@ -464,7 +566,7 @@ final class BrowserStore: NSObject, ObservableObject {
     /// Closes a space's Today tabs, except ones a window has selected.
     func clearToday(in spaceID: UUID) {
         guard let space = state.spaces.first(where: { $0.id == spaceID }) else { return }
-        let shown = Set(sessions.compactMap(\.selectedItemID))
+        let shown = Set(sessions.compactMap(\.selectedRowID))
         for tab in space.today where !shown.contains(tab.id) { close(tab.id) }
     }
 
@@ -474,7 +576,7 @@ final class BrowserStore: NSObject, ObservableObject {
         guard hours > 0 else { return }
         let cutoff = Date().addingTimeInterval(-Double(hours) * 3600)
         for space in state.spaces {
-            let shown = Set(sessions.compactMap(\.selectedItemID))
+            let shown = Set(sessions.compactMap(\.selectedRowID))
             for tab in space.today where tab.lastActiveAt < cutoff && !shown.contains(tab.id) {
                 close(tab.id)
             }
@@ -562,7 +664,7 @@ extension BrowserStore: BKTabDelegate {
     }
 
     func tab(_ tab: BKTab, requestsNewTabWithURL url: String, foreground: Bool) {
-        let owner = id(for: tab).flatMap { id in sessions.first { $0.selectedItemID == id } } ?? routingSession
+        let owner = id(for: tab).flatMap { id in sessions.first { $0.shownTabIDs.contains(id) } } ?? routingSession
         owner?.openTab(url, foreground: foreground)
     }
 

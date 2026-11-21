@@ -44,10 +44,27 @@ struct FolderData: Codable, Hashable {
     var isExpanded: Bool = true
 }
 
+/// Two to four tabs shown side by side. One sidebar row; never contains folders or other splits.
+struct SplitData: Codable, Hashable {
+    var children: [SidebarItem]
+    /// One share per child, summing to 1.
+    var fractions: [Double]
+    var focusedIndex: Int = 0
+
+    init(children: [SidebarItem], fractions: [Double]? = nil, focusedIndex: Int = 0) {
+        self.children = children
+        self.fractions = fractions ?? Array(repeating: 1 / Double(max(1, children.count)), count: children.count)
+        self.focusedIndex = focusedIndex
+    }
+
+    var focusedChild: SidebarItem? { children.indices.contains(focusedIndex) ? children[focusedIndex] : children.first }
+}
+
 struct SidebarItem: Codable, Identifiable, Hashable {
     enum Kind: Codable, Hashable {
         case tab(TabData)
         case folder(FolderData)
+        case split(SplitData)
     }
 
     var id = UUID()
@@ -68,6 +85,28 @@ struct SidebarItem: Codable, Identifiable, Hashable {
         return nil
     }
     var isFolder: Bool { if case .folder = kind { return true }; return false }
+    var splitData: SplitData? {
+        if case .split(let s) = kind { return s }
+        return nil
+    }
+
+    /// Children of a folder or split (empty for a tab).
+    var childItems: [SidebarItem] {
+        switch kind {
+        case .tab: []
+        case .folder(let f): f.children
+        case .split(let s): s.children
+        }
+    }
+
+    /// Replaces a folder's or split's children (no-op for a tab).
+    mutating func setChildItems(_ children: [SidebarItem]) {
+        switch kind {
+        case .tab: break
+        case .folder(var f): f.children = children; kind = .folder(f)
+        case .split(var s): s.children = children; kind = .split(s)
+        }
+    }
 }
 
 struct Space: Codable, Identifiable, Hashable {
@@ -156,7 +195,7 @@ extension Array where Element == SidebarItem {
     func find(_ id: UUID) -> SidebarItem? {
         for item in self {
             if item.id == id { return item }
-            if case .folder(let f) = item.kind, let hit = f.children.find(id) { return hit }
+            if let hit = item.childItems.find(id) { return hit }
         }
         return nil
     }
@@ -166,8 +205,9 @@ extension Array where Element == SidebarItem {
     mutating func mutate(_ id: UUID, _ body: (inout SidebarItem) -> Void) -> Bool {
         for i in indices {
             if self[i].id == id { body(&self[i]); return true }
-            if case .folder(var f) = self[i].kind, f.children.mutate(id, body) {
-                self[i].kind = .folder(f)
+            var children = self[i].childItems
+            if !children.isEmpty, children.mutate(id, body) {
+                self[i].setChildItems(children)
                 return true
             }
         }
@@ -178,12 +218,21 @@ extension Array where Element == SidebarItem {
     mutating func remove(_ id: UUID) -> SidebarItem? {
         if let i = firstIndex(where: { $0.id == id }) { return remove(at: i) }
         for i in indices {
-            if case .folder(var f) = self[i].kind, let hit = f.children.remove(id) {
-                self[i].kind = .folder(f)
+            var children = self[i].childItems
+            if !children.isEmpty, let hit = children.remove(id) {
+                self[i].setChildItems(children)
                 return hit
             }
         }
         return nil
+    }
+
+    /// Every item that can be a selection row (tabs and splits), flattening folders but not splits.
+    var flattenedRows: [SidebarItem] {
+        flatMap { item -> [SidebarItem] in
+            if case .folder(let f) = item.kind { return f.children.flattenedRows }
+            return [item]
+        }
     }
 
     /// Every tab in display order, flattening folders.
@@ -192,6 +241,7 @@ extension Array where Element == SidebarItem {
             switch item.kind {
             case .tab: return [item]
             case .folder(let f): return f.children.allTabs
+            case .split(let s): return s.children.allTabs
             }
         }
     }

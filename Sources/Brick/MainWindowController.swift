@@ -18,7 +18,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let root = RootView()
     private let webCard = NSView()
     private var emptyState: NSView!
-    private var shownTab: BKTab?
+    private var shownTab: BKTab?  // the focused pane
+    private var shownPanes: [BKTab] = []
+    private var paneResizeObserver: Any?
     private let findModel = FindBarModel()
     private var findHost: NSHostingView<FindBarView>!
     private var edgeReveal = EdgeReveal(panelWidth: 250)
@@ -57,7 +59,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installWindowDrag()
         installEdgeReveal()
         root.panelTheme = session.currentSpace.theme
-        session.onShowTab = { [weak self] tab in self?.show(tab) }
+        session.onShowTabs = { [weak self] tabs, focused in self?.show(tabs, focused: focused) }
+        webCard.postsFrameChangedNotifications = true
+        paneResizeObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: webCard, queue: .main) { [weak self] _ in
+            self?.applyPaneLayout()
+        }
         session.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
         spaceChangeSubscription = session.$selectedSpaceID.sink { [weak self] _ in
             self?.updateThemeColor()
@@ -76,6 +83,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     deinit {
+        if let o = paneResizeObserver { NotificationCenter.default.removeObserver(o) }
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
         if let m = dragMonitorEdge { NSEvent.removeMonitor(m) }
@@ -168,7 +176,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// withholds activation (background launch, user busy elsewhere) the page
     /// would otherwise never load.
     func restoreSelection() {
-        if shownTab == nil, let id = session.selectedItemID { session.select(id) }
+        if shownTab == nil, let id = session.selectedRowID { session.select(id) }
     }
 
     // MARK: Auto picture-in-picture
@@ -226,10 +234,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Tab display
 
-    private func show(_ tab: BKTab?) {
-        guard tab !== shownTab else { tab?.activate(); return }
-        if !findHost.isHidden { closeFind() }
-        if let old = shownTab {
+    /// Shows one tab, or a split's panes side by side; `focused` is the pane toolbar actions apply to.
+    private func show(_ tabs: [BKTab], focused: Int) {
+        let newFocus = tabs.indices.contains(focused) ? tabs[focused] : nil
+        let samePanes = tabs.count == shownPanes.count && zip(tabs, shownPanes).allSatisfy { $0 === $1 }
+        if samePanes && newFocus === shownTab {
+            applyPaneLayout()
+            newFocus?.activate()
+            return
+        }
+        if !findHost.isHidden && newFocus !== shownTab { closeFind() }
+        for old in shownPanes where !tabs.contains(where: { $0 === old }) {
             // Switching tabs inside Brick (not the app losing focus): pop playing video out.
             if BrickSettings.shared.autoPictureInPicture, store.isPlayingVideo(old) {
                 old.evaluate(withUserGesture: Self.enterPiPScript)
@@ -238,14 +253,39 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             old.deactivate()
             old.view.removeFromSuperview()
         }
-        shownTab = tab
-        emptyState.isHidden = tab != nil
-        guard let tab else { return }
-        if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
-        tab.view.frame = webCard.bounds
-        tab.view.autoresizingMask = [.width, .height]
-        webCard.addSubview(tab.view)
-        tab.activate()
+        shownPanes = tabs
+        shownTab = newFocus
+        emptyState.isHidden = !tabs.isEmpty
+        for tab in tabs {
+            if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
+            if tab.view.superview !== webCard { webCard.addSubview(tab.view) }
+        }
+        applyPaneLayout()
+        for tab in tabs where tab !== newFocus { tab.activate() }
+        newFocus?.activate()
+    }
+
+    /// Lays the panes out in the card: one fills it; a split uses SplitLayout with a gap, and the focused pane
+    /// gets an accent outline.
+    private func applyPaneLayout() {
+        guard !shownPanes.isEmpty else { return }
+        if shownPanes.count == 1 {
+            let view = shownPanes[0].view
+            view.frame = webCard.bounds
+            view.autoresizingMask = [.width, .height]
+            view.layer?.borderWidth = 0
+            return
+        }
+        let fractions = session.selectedRowID.flatMap { store.item($0)?.splitData?.fractions }
+            ?? Array(repeating: 1, count: shownPanes.count)
+        let frames = splitFrames(in: webCard.bounds, fractions: fractions.count == shownPanes.count ? fractions
+                                 : Array(repeating: 1, count: shownPanes.count), gap: 6, minWidth: 240)
+        for (tab, frame) in zip(shownPanes, frames) {
+            tab.view.autoresizingMask = []
+            tab.view.frame = frame
+            tab.view.layer?.borderWidth = tab === shownTab ? 2 : 0
+            tab.view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        }
     }
 
     // MARK: Actions (wired from the main menu)
