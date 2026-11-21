@@ -579,11 +579,20 @@ extension View {
     }
 }
 
+private struct CollapsibleHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// Shows content at full height when expanded and at zero height when not, animating
 /// when isExpanded changes inside withAnimation.
 struct Collapsible<Content: View>: View {
     let isExpanded: Bool
     let content: () -> Content
+
+    @State private var measuredHeight: CGFloat?
 
     init(isExpanded: Bool, @ViewBuilder content: @escaping () -> Content) {
         self.isExpanded = isExpanded
@@ -591,18 +600,19 @@ struct Collapsible<Content: View>: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                content()
-                    .frame(height: isExpanded ? nil : 0)
-                    .opacity(isExpanded ? 1 : 0)
-                    .clipped()
-            }
-            .frame(height: isExpanded ? geo.size.height : 0)
+        content()
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: CollapsibleHeightKey.self, value: geo.size.height)
+                }
+            )
+            .onPreferenceChange(CollapsibleHeightKey.self) { measuredHeight = $0 }
+            .frame(height: isExpanded ? (measuredHeight ?? 0) : 0, alignment: .top)
+            .clipped()
             .opacity(isExpanded ? 1 : 0)
-        }
-        .frame(height: isExpanded ? nil : 0)
-        .opacity(isExpanded ? 1 : 0)
+            .allowsHitTesting(isExpanded)
+            .accessibilityHidden(!isExpanded)
     }
 }
 
