@@ -158,6 +158,14 @@ struct SidebarView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10)
                             .strokeBorder(selected ? palette.selectedStroke : .clear))
                         .shadow(color: .black.opacity(selected ? 0.14 : 0), radius: 3, y: 1)
+                        .overlay(alignment: .topTrailing) {
+                            let live = store.live[item.id]
+                            if live?.isAudible == true || live?.isMuted == true {
+                                Image(systemName: live?.isMuted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(palette.secondary).padding(4)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .hoverHighlight(radius: 10)
@@ -321,6 +329,16 @@ struct SidebarRow: View {
             Spacer(minLength: 0)
             if live?.isLoading == true {
                 LoadingSpinner(color: isSelected ? palette.selectedInk : palette.icon)
+            }
+            if live?.isAudible == true || live?.isMuted == true {
+                Button { store.toggleMute(item.id) } label: {
+                    Image(systemName: live?.isMuted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? palette.selectedInk.opacity(0.7) : palette.secondary)
+                .help(live?.isMuted == true ? "Unmute tab" : "Mute tab")
             }
             if hovering {
                 // Open: a dash puts the tab to sleep (the row stays). Asleep: an X removes the row.

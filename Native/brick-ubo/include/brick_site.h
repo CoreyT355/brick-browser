@@ -23,6 +23,10 @@ constexpr const char *kKeyDisabledHosts = "disabled";
 /// Renderer -> browser: unconsumed horizontal wheel delta (argument 0, double; positive = back).
 constexpr const char *kOverscrollMessage = "brick-overscroll";
 
+/// Renderer -> browser: media activity of one frame. Arguments: 0 frame id (string), 1 audible (bool),
+/// 2 playing video (bool). A frame that goes away reports false, false.
+constexpr const char *kMediaMessage = "brick-media";
+
 /// "https://www.Example.com:443/x" -> "example.com"
 inline std::string SiteHost(const std::string &url) {
   auto start = url.find("://");

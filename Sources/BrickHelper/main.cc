@@ -107,6 +107,59 @@ class OverscrollHandler : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(OverscrollHandler);
 };
 
+/// window.__brickMedia(audible, playingVideo): reports this frame's media activity to the browser process.
+class MediaHandler : public CefV8Handler {
+ public:
+  bool Execute(const CefString &name, CefRefPtr<CefV8Value> object, const CefV8ValueList &args,
+               CefRefPtr<CefV8Value> &retval, CefString &exception) override {
+    if (args.size() < 2) return true;
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    if (!ctx) return true;
+    CefRefPtr<CefFrame> frame = ctx->GetFrame();
+    if (!frame) return true;
+    SendMediaReport(frame, args[0]->GetBoolValue(), args[1]->GetBoolValue());
+    return true;
+  }
+  static void SendMediaReport(CefRefPtr<CefFrame> frame, bool audible, bool video) {
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(brick::kMediaMessage);
+    CefRefPtr<CefListValue> a = msg->GetArgumentList();
+    a->SetString(0, frame->GetIdentifier());
+    a->SetBool(1, audible);
+    a->SetBool(2, video);
+    frame->SendProcessMessage(PID_BROWSER, msg);
+  }
+  IMPLEMENT_REFCOUNTING(MediaHandler);
+};
+
+// Reports whether any media element in this frame is playing audibly / playing video. Capture-phase
+// listeners see every media element, including ones never attached to the DOM. Web Audio is not seen.
+static const char kMediaScript[] = R"JS((function () {
+  var send = globalThis.__brickMedia;
+  try { delete globalThis.__brickMedia; } catch (e) {}
+  if (typeof send !== 'function') return;
+  var seen = new Set(), lastA = false, lastV = false, queued = false;
+  function compute() {
+    queued = false;
+    var a = false, v = false;
+    seen.forEach(function (el) {
+      var playing = !el.paused && !el.ended && el.readyState >= 2;
+      if (!playing) return;
+      if (!el.muted && el.volume > 0) a = true;
+      if (el.tagName === 'VIDEO' && el.videoWidth > 0 && el.videoHeight > 0) v = true;
+    });
+    if (a !== lastA || v !== lastV) { lastA = a; lastV = v; send(a, v); }
+  }
+  function note(e) {
+    var t = e.target;
+    if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
+    seen.add(t);
+    if (!queued) { queued = true; setTimeout(compute, 0); }
+  }
+  ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'].forEach(function (n) {
+    window.addEventListener(n, note, true);
+  });
+})();)JS";
+
 // Passive wheel listener. Reports the horizontal delta (sign flipped: fingers right = positive = back)
 // only when nothing under the pointer can scroll that way. Never calls preventDefault.
 static const char kOverscrollScript[] = R"JS((function () {
@@ -160,6 +213,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     return true;
   }
 
+  void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                         CefRefPtr<CefV8Context> context) override {
+    // A frame going away (navigation, removal) stops whatever it was playing.
+    if (!frame || !brick::IsWebURL(frame->GetURL().ToString())) return;
+    MediaHandler::SendMediaReport(frame, false, false);
+  }
+
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
     // Any of these can be null (pre-rendered pages, frames being detached);
@@ -167,6 +227,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     if (!frame || !browser) return;
     std::string url = frame->GetURL().ToString();
     if (!brick::IsWebURL(url)) return;
+    // Media reporter: every frame, independent of the ad blocker.
+    {
+      context->GetGlobal()->SetValue("__brickMedia",
+                                     CefV8Value::CreateFunction("__brickMedia", new MediaHandler()),
+                                     V8_PROPERTY_ATTRIBUTE_DONTENUM);
+      CefRefPtr<CefV8Value> r;
+      CefRefPtr<CefV8Exception> e;
+      context->Eval(kMediaScript, "brick://media", 0, r, e);
+    }
     // Swipe-to-navigate reporter: top-level frame only, independent of the ad blocker.
     if (frame->IsMain()) {
       context->GetGlobal()->SetValue("__brickOverscroll",

@@ -26,6 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tab:(BKTab *)tab didBlockRequestToURL:(NSString *)url;
 /// Unconsumed horizontal wheel delta from the page (positive = fingers right = back). Main thread.
 - (void)tab:(BKTab *)tab didOverscrollHorizontally:(double)deltaX;
+/// Media activity of one frame (HTML media elements only; Web Audio isn't seen). The delegate
+/// aggregates frames per tab. Main thread.
+- (void)tab:(BKTab *)tab didChangeAudible:(BOOL)audible playingVideo:(BOOL)playingVideo inFrame:(NSString *)frame;
 @end
 
 /// Content blocking with uBlock Origin's filtering engines (GPLv3), run in
@@ -85,6 +88,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stopLoading;
 - (void)setZoomLevel:(double)level;
 - (double)zoomLevel;
+/// Mutes or unmutes the whole tab.
+- (void)setAudioMuted:(BOOL)muted;
+@property (nonatomic, readonly) BOOL isAudioMuted;
 - (void)showDevTools;
 /// `findNext` NO starts a new search (typing); YES steps to the next/previous match.
 - (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext;

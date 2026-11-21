@@ -11,6 +11,9 @@ struct LiveTabState: Equatable {
     var canGoBack = false
     var canGoForward = false
     var blocked = 0
+    var isAudible = false
+    var isPlayingVideo = false
+    var isMuted = false
 }
 
 enum ItemLocation: Equatable {
@@ -31,6 +34,7 @@ final class BrowserStore: NSObject, ObservableObject {
     /// The page reported unconsumed horizontal wheel movement (positive = back).
     var onOverscroll: ((BKTab, Double) -> Void)?
 
+    private var media: [UUID: MediaState] = [:]
     private var tabs: [UUID: BKTab] = [:]
     private var idsByTab: [ObjectIdentifier: UUID] = [:]
     private var saveWork: DispatchWorkItem?
@@ -257,6 +261,7 @@ final class BrowserStore: NSObject, ObservableObject {
         guard let tab = tabs.removeValue(forKey: id) else { return }
         idsByTab[ObjectIdentifier(tab)] = nil
         live[id] = nil
+        media[id] = nil
         tab.close()
         objectWillChange.send()  // rows show "open" vs "asleep" from `tabs`, which isn't published
     }
@@ -502,6 +507,25 @@ extension BrowserStore: BKTabDelegate {
     func tabDidStartNavigation(_ tab: BKTab) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].blocked = 0
+        media[id] = nil
+        live[id]?.isAudible = false
+        live[id]?.isPlayingVideo = false
+    }
+
+    func tab(_ tab: BKTab, didChangeAudible audible: Bool, playingVideo: Bool, inFrame frame: String) {
+        guard let id = id(for: tab) else { return }
+        var state = media[id] ?? MediaState()
+        state.update(frame: frame, audible: audible, playingVideo: playingVideo)
+        media[id] = state
+        live[id, default: LiveTabState()].isAudible = state.isAudible
+        live[id]?.isPlayingVideo = state.isPlayingVideo
+    }
+
+    /// The speaker button: mutes or unmutes the whole tab.
+    func toggleMute(_ id: UUID) {
+        guard let tab = tabs[id] else { return }
+        tab.setAudioMuted(!tab.isAudioMuted)
+        live[id, default: LiveTabState()].isMuted = tab.isAudioMuted
     }
 
     func tab(_ tab: BKTab, didOverscrollHorizontally deltaX: Double) {

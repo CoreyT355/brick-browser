@@ -499,6 +499,16 @@ class BKClient : public BKBaseClient,
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                 CefProcessId source_process,
                                 CefRefPtr<CefProcessMessage> message) override {
+    if (message->GetName() == brick::kMediaMessage) {
+      CefRefPtr<CefListValue> a = message->GetArgumentList();
+      NSString *frameID = BKString(a->GetString(0));
+      BOOL audible = a->GetBool(1), video = a->GetBool(2);
+      BKTab *tab = tab_;
+      id<BKTabDelegate> d = tab.delegate;
+      if ([d respondsToSelector:@selector(tab:didChangeAudible:playingVideo:inFrame:)])
+        [d tab:tab didChangeAudible:audible playingVideo:video inFrame:frameID];
+      return true;
+    }
     if (message->GetName() != brick::kOverscrollMessage) return false;
     double dx = message->GetArgumentList()->GetDouble(0);
     BKTab *tab = tab_;
@@ -723,6 +733,8 @@ class BKClient : public BKBaseClient,
 - (void)stopLoading { if (_browser) _browser->StopLoad(); }
 - (void)setZoomLevel:(double)level { if (_browser) _browser->GetHost()->SetZoomLevel(level); }
 - (double)zoomLevel { return _browser ? _browser->GetHost()->GetZoomLevel() : 0; }
+- (void)setAudioMuted:(BOOL)muted { if (_browser) _browser->GetHost()->SetAudioMuted(muted); }
+- (BOOL)isAudioMuted { return _browser ? _browser->GetHost()->IsAudioMuted() : NO; }
 
 - (void)showDevTools {
   if (!_browser) return;
