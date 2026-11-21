@@ -440,6 +440,17 @@ class BKClient : public BKBaseClient,
     if ([d respondsToSelector:@selector(tab:didBlockRequestToURL:)]) [d tab:tab didBlockRequestToURL:url];
   }
 
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                CefProcessId source_process,
+                                CefRefPtr<CefProcessMessage> message) override {
+    if (message->GetName() != brick::kOverscrollMessage) return false;
+    double dx = message->GetArgumentList()->GetDouble(0);
+    BKTab *tab = tab_;
+    id<BKTabDelegate> d = tab.delegate;
+    if ([d respondsToSelector:@selector(tab:didOverscrollHorizontally:)]) [d tab:tab didOverscrollHorizontally:dx];
+    return true;
+  }
+
   // CefDisplayHandler
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override {
     BKTab *tab = tab_;

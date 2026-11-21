@@ -89,6 +89,62 @@ class SelectorsHandler : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(SelectorsHandler);
 };
 
+/// window.__brickOverscroll(deltaX): forwards unconsumed horizontal wheel deltas to the browser process.
+class OverscrollHandler : public CefV8Handler {
+ public:
+  bool Execute(const CefString &name, CefRefPtr<CefV8Value> object, const CefV8ValueList &args,
+               CefRefPtr<CefV8Value> &retval, CefString &exception) override {
+    if (args.empty() || !args[0]->IsDouble()) return true;
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    if (!ctx) return true;
+    CefRefPtr<CefFrame> frame = ctx->GetFrame();
+    if (!frame) return true;
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(brick::kOverscrollMessage);
+    msg->GetArgumentList()->SetDouble(0, args[0]->GetDoubleValue());
+    frame->SendProcessMessage(PID_BROWSER, msg);
+    return true;
+  }
+  IMPLEMENT_REFCOUNTING(OverscrollHandler);
+};
+
+// Passive wheel listener. Reports the horizontal delta (sign flipped: fingers right = positive = back)
+// only when nothing under the pointer can scroll that way. Never calls preventDefault.
+static const char kOverscrollScript[] = R"JS((function () {
+  var send = globalThis.__brickOverscroll;
+  try { delete globalThis.__brickOverscroll; } catch (e) {}
+  if (typeof send !== 'function') return;
+  var pending = 0, scheduled = false;
+  function canScroll(el, dx) {
+    var cs = getComputedStyle(el);
+    var ox = cs.overflowX;
+    if (ox !== 'auto' && ox !== 'scroll' && ox !== 'overlay') return false;
+    if (el.scrollWidth <= el.clientWidth + 1) return false;
+    return dx > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0;
+  }
+  function consumed(target, dx) {
+    for (var el = target; el && el !== document.documentElement && el.nodeType === 1; el = el.parentElement) {
+      if (canScroll(el, dx)) return true;
+    }
+    var root = document.scrollingElement || document.documentElement;
+    if (root && root.scrollWidth > root.clientWidth + 1) {
+      if (dx > 0 ? root.scrollLeft + root.clientWidth < root.scrollWidth - 1 : root.scrollLeft > 0) return true;
+    }
+    return false;
+  }
+  function flush() {
+    scheduled = false;
+    var d = pending; pending = 0;
+    if (d !== 0) send(d);
+  }
+  window.addEventListener('wheel', function (e) {
+    var dx = e.deltaX;
+    if (!dx || Math.abs(dx) <= Math.abs(e.deltaY) || e.ctrlKey) return;
+    if (consumed(e.target, dx)) return;
+    pending += -dx;
+    if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
+  }, { passive: true, capture: true });
+})();)JS";
+
 class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
@@ -111,6 +167,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     if (!frame || !browser) return;
     std::string url = frame->GetURL().ToString();
     if (!brick::IsWebURL(url)) return;
+    // Swipe-to-navigate reporter: top-level frame only, independent of the ad blocker.
+    if (frame->IsMain()) {
+      context->GetGlobal()->SetValue("__brickOverscroll",
+                                     CefV8Value::CreateFunction("__brickOverscroll", new OverscrollHandler()),
+                                     V8_PROPERTY_ATTRIBUTE_DONTENUM);
+      CefRefPtr<CefV8Value> r;
+      CefRefPtr<CefV8Exception> e;
+      context->Eval(kOverscrollScript, "brick://overscroll", 0, r, e);
+    }
     CefRefPtr<CefFrame> mainFrame = browser->GetMainFrame();
     std::string top = mainFrame ? mainFrame->GetURL().ToString() : url;
     if (gBlocker.Disabled(brick::IsWebURL(top) ? top : url)) return;

@@ -45,6 +45,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installEdgeReveal()
         root.panelTheme = store.currentSpace.theme
         store.onShowTab = { [weak self] tab in self?.show(tab) }
+        store.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
         spaceChangeSubscription = store.$state.map(\.selectedSpaceID).sink { [weak self] _ in
             self?.updateThemeColor()
         }
@@ -134,6 +135,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(panelBg)  // below sidebar, above webCard
         root.addSubview(webCard)
         root.addSubview(findHost)  // above the page's native view
+        root.addSubview(swipeIndicator)
         root.addSubview(root.sidebarToggle!)  // stays visible, beside the traffic lights, when the sidebar is collapsed
         window?.contentView = root
     }
@@ -144,6 +146,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// would otherwise never load.
     func restoreSelection() {
         if shownTab == nil, let id = store.selectedItemID { store.select(id) }
+    }
+
+    // MARK: Page swipe navigation
+
+    private var overscroll = OverscrollTracker()
+    private var overscrollTimer: Timer?
+    private let swipeIndicator = SwipeIndicator()
+
+    private func handleOverscroll(_ tab: BKTab, _ deltaX: Double) {
+        guard tab === shownTab, let id = store.selectedItemID, let live = store.live[id] else { return }
+        let wantsBack = deltaX > 0
+        if (wantsBack && !live.canGoBack) || (!wantsBack && !live.canGoForward) { return }
+        overscroll.add(deltaX: deltaX, now: CACurrentMediaTime())
+        swipeIndicator.update(progress: overscroll.progress, back: overscroll.signedTotal >= 0, in: root.webCard?.frame ?? .zero)
+        overscrollTimer?.invalidate()
+        overscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            switch self.overscroll.end() {
+            case .back: self.shownTab?.goBack()
+            case .forward: self.shownTab?.goForward()
+            case .none: break
+            }
+            self.swipeIndicator.hide()
+        }
     }
 
     // MARK: Tab display
@@ -723,5 +749,45 @@ struct EmptyStateView: View {
             Button("New Tab  ⌘T", action: newTab)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+
+/// Translucent circle with an arrow that follows a page-swipe gesture at the page's edge.
+final class SwipeIndicator: NSView {
+    private let icon = NSImageView()
+    private let size: CGFloat = 40
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = size / 2
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        icon.contentTintColor = .white
+        icon.frame = NSRect(x: 8, y: 8, width: size - 16, height: size - 16)
+        addSubview(icon)
+        alphaValue = 0
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(progress: Double, back: Bool, in card: NSRect) {
+        icon.image = NSImage(systemSymbolName: back ? "arrow.left" : "arrow.right", accessibilityDescription: nil)
+        let travel = CGFloat(progress) * 16
+        let x = back ? card.minX + 4 + travel : card.maxX - size - 4 - travel
+        frame = NSRect(x: x, y: card.midY - size / 2, width: size, height: size)
+        isHidden = false
+        alphaValue = CGFloat(progress)
+    }
+
+    func hide() {
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            if self?.alphaValue == 0 { self?.isHidden = true }
+        })
     }
 }

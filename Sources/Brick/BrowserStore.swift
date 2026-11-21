@@ -28,6 +28,8 @@ final class BrowserStore: NSObject, ObservableObject {
 
     /// Called whenever the tab that should be on screen changes.
     var onShowTab: ((BKTab?) -> Void)?
+    /// The page reported unconsumed horizontal wheel movement (positive = back).
+    var onOverscroll: ((BKTab, Double) -> Void)?
 
     private var tabs: [UUID: BKTab] = [:]
     private var idsByTab: [ObjectIdentifier: UUID] = [:]
@@ -496,6 +498,10 @@ extension BrowserStore: BKTabDelegate {
     func tabDidStartNavigation(_ tab: BKTab) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].blocked = 0
+    }
+
+    func tab(_ tab: BKTab, didOverscrollHorizontally deltaX: Double) {
+        onOverscroll?(tab, deltaX)
     }
 
     func tab(_ tab: BKTab, didBlockRequestToURL url: String) {

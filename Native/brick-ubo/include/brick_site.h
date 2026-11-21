@@ -20,6 +20,9 @@ constexpr const char *kKeySelfie = "selfie";         // string; cosmetic + scrip
 /// One hostname per line. A line containing just "*" means blocking is off everywhere.
 constexpr const char *kKeyDisabledHosts = "disabled";
 
+/// Renderer -> browser: unconsumed horizontal wheel delta (argument 0, double; positive = back).
+constexpr const char *kOverscrollMessage = "brick-overscroll";
+
 /// "https://www.Example.com:443/x" -> "example.com"
 inline std::string SiteHost(const std::string &url) {
   auto start = url.find("://");

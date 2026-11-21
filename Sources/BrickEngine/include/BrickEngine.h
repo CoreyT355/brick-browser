@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tabDidStartNavigation:(BKTab *)tab;
 /// A subresource was blocked by the content blocker. Main thread.
 - (void)tab:(BKTab *)tab didBlockRequestToURL:(NSString *)url;
+/// Unconsumed horizontal wheel delta from the page (positive = fingers right = back). Main thread.
+- (void)tab:(BKTab *)tab didOverscrollHorizontally:(double)deltaX;
 @end
 
 /// Content blocking with uBlock Origin's filtering engines (GPLv3), run in
