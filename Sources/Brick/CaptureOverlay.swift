@@ -119,8 +119,7 @@ final class CaptureOverlayView: NSView {
 
 /// A small "Copied capture" bar with a Show in Library button; removes itself after 3 seconds.
 final class CaptureToast: NSVisualEffectView {
-    static func show(in host: NSView, easels: [(title: String, id: UUID)] = [], addToEasel: ((UUID) -> Void)? = nil,
-                     showLibrary: @escaping () -> Void) {
+    static func show(in host: NSView, showLibrary: @escaping () -> Void) {
         let toast = CaptureToast()
         toast.material = .hudWindow
         toast.state = .active
@@ -136,43 +135,14 @@ final class CaptureToast: NSVisualEffectView {
         label.frame.origin = NSPoint(x: 14, y: 10)
         button.sizeToFit()
         button.frame.origin = NSPoint(x: label.frame.maxX + 12, y: 8)
-        var right = button.frame.maxX
+        let right = button.frame.maxX
         toast.addSubview(label)
         toast.addSubview(button)
-        if let addToEasel, !easels.isEmpty {
-            let easelButton = NSButton(title: "Add to Easel…", target: nil, action: nil)
-            easelButton.bezelStyle = .inline
-            let menuAction = EaselMenuAction(easels: easels, add: addToEasel)
-            easelButton.target = menuAction
-            easelButton.action = #selector(EaselMenuAction.show(_:))
-            objc_setAssociatedObject(toast, "easelAction", menuAction, .OBJC_ASSOCIATION_RETAIN)
-            easelButton.sizeToFit()
-            easelButton.frame.origin = NSPoint(x: right + 8, y: 8)
-            toast.addSubview(easelButton)
-            right = easelButton.frame.maxX
-        }
         toast.frame = NSRect(x: 0, y: 0, width: right + 12, height: 36)
         toast.frame.origin = NSPoint(x: (host.bounds.width - toast.frame.width) / 2, y: 16)
         toast.autoresizingMask = [.minXMargin, .maxXMargin]
         host.addSubview(toast, positioned: .above, relativeTo: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak toast] in toast?.removeFromSuperview() }
-    }
-
-    private final class EaselMenuAction: NSObject {
-        let easels: [(title: String, id: UUID)]
-        let add: (UUID) -> Void
-        init(easels: [(title: String, id: UUID)], add: @escaping (UUID) -> Void) { self.easels = easels; self.add = add }
-        @objc func show(_ sender: NSButton) {
-            let menu = NSMenu()
-            for easel in easels {
-                let item = NSMenuItem(title: easel.title, action: #selector(pick(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = easel.id
-                menu.addItem(item)
-            }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
-        }
-        @objc func pick(_ item: NSMenuItem) { if let id = item.representedObject as? UUID { add(id) } }
     }
 
     private final class ToastAction: NSObject {

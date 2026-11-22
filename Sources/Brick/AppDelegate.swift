@@ -108,7 +108,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !terminating {
             terminating = true
             HistoryStore.shared.flush()
-            controllers.forEach { $0.flushDocuments() }
             archiveTimer?.invalidate()
             littleWindows.forEach { $0.window?.close() }
             store.closeAll { BKEngine.quitMessageLoop() }
@@ -148,8 +147,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let site = registrableDomain(of: host)
                 BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
             },
-            action("New Note", "note.text") { [self] in newNote(nil) },
-            action("New Easel", "scribble.variable") { [self] in newEasel(nil) },
             action("Capture", "camera.viewfinder", "⌘⇧2") { [self] in capture(nil) },
             action("Open Library", "books.vertical", "⌘⇧L") { [self] in openLibrary(nil) },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
@@ -182,8 +179,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func importData(_ sender: Any?) {
         ImportWindowController.show(store: store) { [weak self] in self?.session?.currentSpace.id }
     }
-    @objc func newNote(_ sender: Any?) { session?.newNote() }
-    @objc func newEasel(_ sender: Any?) { session?.newEasel() }
     @objc func capture(_ sender: Any?) { main?.startCapture() }
     @objc func find(_ sender: Any?) { main?.openFind() }
     @objc func findNext(_ sender: Any?) { main?.findStep(forward: true) }
@@ -293,8 +288,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         submenu("File", [
             item("New Window", #selector(newWindow), "n", target: self),
             item("New Tab", #selector(newTab), "t", target: self),
-            item("New Note", #selector(newNote), "", target: self),
-            item("New Easel", #selector(newEasel), "", target: self),
             item("Open Location…", #selector(openLocation), "l", target: self),
             item("New Private Window", #selector(newPrivateWindow), "n", [.command, .shift], target: self),
             item("Capture", #selector(capture), "2", [.command, .shift], target: self),

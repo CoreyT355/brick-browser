@@ -27,8 +27,6 @@ final class WindowSession: ObservableObject {
     /// The window controller shows these tabs (empty: empty state): one for a tab, 2...4 for a split;
     /// the index is the focused pane.
     var onShowTabs: (([BKTab], Int) -> Void)?
-    /// The selected row is a note or easel (shown in the card instead of tabs), or nil.
-    var onShowDocument: ((SidebarItem?) -> Void)?
     private var lastPanes: [UUID] = []
     /// A link from a pinned tab or favorite (tab id) should open in Peek.
     var onPeek: ((String, UUID) -> Void)?
@@ -137,18 +135,6 @@ final class WindowSession: ObservableObject {
         lastPanes = tabs.isEmpty ? [] : ids
         let focused = row.flatMap { store.item($0)?.splitData?.focusedIndex } ?? 0
         onShowTabs?(tabs, min(focused, max(0, tabs.count - 1)))
-        onShowDocument?(row.flatMap { store.item($0) }.flatMap { $0.isDocument ? $0 : nil })
-    }
-
-    /// A new easel at the top of Today, selected.
-    func newEasel() {
-        select(store.newEasel(in: currentSpace.id).id)
-    }
-
-    /// A new note at the top of Today, selected with the cursor in the editor.
-    func newNote() {
-        let item = store.newNote(in: currentSpace.id)
-        select(item.id)
     }
 
     /// Re-shows the selection when its panes changed (a split lost a tab, a tab changed profile).

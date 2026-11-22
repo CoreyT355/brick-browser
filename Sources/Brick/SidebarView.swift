@@ -190,8 +190,6 @@ struct SidebarView: View {
             Text(space.name).font(.headline).foregroundStyle(palette.primary)
             Spacer()
             if hoveringHeader && !store.isPrivate {
-                IconButton("note.text.badge.plus") { session.newNote() }
-                    .help("New Note")
                 IconButton("folder.badge.plus") { session.newFolder() }
                     .help("New Folder")
             }
@@ -311,8 +309,6 @@ struct SidebarRow: View {
         case .tab: tabRow
         case .folder(let folder): folderRows(folder)
         case .split(let split): splitRow(split)
-        case .note: documentRow(icon: "note.text")
-        case .easel: documentRow(icon: "scribble.variable")
         }
     }
 
@@ -369,32 +365,6 @@ struct SidebarRow: View {
     private var isPinnedHere: Bool {
         if case .today = store.location(of: item.id) { return false }
         return store.location(of: item.id) != nil
-    }
-
-    private func documentRow(icon: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 13))
-                .frame(width: 16, height: 16)
-                .foregroundStyle(isSelected ? palette.selectedInk : palette.icon)
-            Text(item.title).lineLimit(1)
-                .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? palette.selectedInk : palette.primary)
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, 8 + CGFloat(depth) * 14).padding(.trailing, 8)
-        .frame(height: 32)
-        .environment(\.colorScheme, isSelected ? .light : palette.colorScheme)
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isSelected ? palette.selectedFill : (hovering ? palette.hoverFill : .clear))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? palette.selectedStroke : .clear))
-                .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 3, y: 1)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { session.select(item.id) }
-        .onHover { hovering = $0 }
-        .draggable(item.id.uuidString)
-        .contextMenu { ItemMenu(store: store, session: session, item: item, onRename: onRename) }
     }
 
     private var tabRow: some View {
@@ -574,13 +544,6 @@ struct ItemMenu: View {
                 Button("Unload Tab") { store.unload(item.id) }
             }
         }
-        if item.isDocument {
-            switch store.location(of: item.id) {
-            case .today: Button("Pin") { store.togglePin(item.id) }
-            case .pinned: Button("Unpin") { store.togglePin(item.id) }
-            default: EmptyView()
-            }
-        }
         if case .folder(let f) = item.kind {
             Button(f.isExpanded ? "Collapse Folder" : "Expand Folder") {
                 withAnimation(.easeInOut(duration: 0.2)) { store.toggleFolder(item.id) }
@@ -591,11 +554,9 @@ struct ItemMenu: View {
         }
         Button("Rename…") { onRename(.item(item.id)) }
         Divider()
-        Button(item.isFolder ? "Delete Folder" : (item.splitData != nil ? "Close Split" : (item.isDocument ? (item.noteData != nil ? "Delete Note" : "Delete Easel") : "Close Tab")), role: .destructive) {
+        Button(item.isFolder ? "Delete Folder" : (item.splitData != nil ? "Close Split" : "Close Tab"), role: .destructive) {
             if item.isFolder {
                 store.deleteFolder(item.id)
-            } else if item.isDocument {
-                store.deleteDocument(item.id)
             } else {
                 store.close(item.id)
             }
@@ -628,7 +589,6 @@ extension BrowserStore {
     func deleteFolder(_ id: UUID) {
         guard let folder = item(id), folder.isFolder else { return }
         for child in [folder].allTabs { unload(child.id) }
-        for doc in [folder].flattenedRows where doc.isDocument { trashFiles(of: doc) }
         for session in sessions where session.selectedItemID.map({ [folder].find($0) != nil }) == true { session.select(nil) }
         if state.favorites.remove(id) != nil { return }
         for i in state.spaces.indices {
