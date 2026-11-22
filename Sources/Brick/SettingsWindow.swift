@@ -31,13 +31,12 @@ struct SettingsView: View {
     @ObservedObject private var settings = BrickSettings.shared
 
     var body: some View {
-        // The extension point: later phases add a tab here (Profiles, Air Traffic Control, Sync, Appearance…).
+        // The extension point: later phases add a tab here (Profiles, Air Traffic Control, Appearance…).
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
             AppearanceSettingsTab().tabItem { Label("Appearance", systemImage: "sidebar.right") }
             ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
-            SyncSettingsTab().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
             AirTrafficSettingsTab(store: store).tabItem { Label("Air Traffic Control", systemImage: "airplane") }
             BoostsSettingsTab(store: store).tabItem { Label("Boosts", systemImage: "paintbrush.pointed") }
         }
@@ -234,45 +233,6 @@ struct AirTrafficSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-    }
-}
-
-/// Sync through a folder the user picks (iCloud Drive, Dropbox…).
-struct SyncSettingsTab: View {
-    @ObservedObject private var settings = BrickSettings.shared
-    @ObservedObject private var sync = SyncService.shared
-
-    var body: some View {
-        Form {
-            Text("Spaces, favorites, pinned tabs and folders, notes and easels sync through a folder you choose. Today tabs stay on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let folder = settings.syncFolder {
-                LabeledContent("Sync folder", value: folder)
-                if let last = sync.lastSync {
-                    LabeledContent("Last sync", value: last.formatted(date: .abbreviated, time: .standard))
-                }
-                if let error = sync.lastError {
-                    Text(error).foregroundStyle(.red).font(.caption)
-                }
-                HStack {
-                    Button("Sync Now") { sync.syncNow() }
-                    Button("Choose…", action: choose)
-                    Button("Stop Syncing", role: .destructive) { settings.syncFolder = nil }
-                }
-            } else {
-                Button("Choose Sync Folder…", action: choose)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        if panel.runModal() == .OK, let url = panel.url { settings.syncFolder = url.path }
     }
 }
 

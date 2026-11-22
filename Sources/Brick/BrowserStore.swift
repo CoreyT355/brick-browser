@@ -503,53 +503,6 @@ final class BrowserStore: NSObject, ObservableObject {
         return result
     }
 
-    // MARK: Sync
-
-    /// Set while a synced change is being applied, so the sync service doesn't treat it as a local edit.
-    private(set) var applyingSync = false
-
-    /// Applies merged synced data: spaces to create/update/delete, plus favorites, space order and profiles.
-    /// Keeps every space's Today tabs and selection unless the selected item was removed.
-    func applySynced(spaces updates: [(id: UUID, value: SyncedSpace)], deleted: Set<UUID>, layout: SyncedLayout?) {
-        applyingSync = true
-        defer { applyingSync = false }
-        func ids(_ items: [SidebarItem]) -> Set<UUID> { Set(items.flattenedRows.flatMap { [$0.id] + $0.childItems.map(\.id) }) }
-        var before = ids(state.favorites)
-        for space in state.spaces { before.formUnion(ids(space.pinned)) }
-
-        for id in deleted where state.spaces.count > 1 && state.spaces.contains(where: { $0.id == id }) { deleteSpace(id) }
-        for update in updates {
-            if let i = state.spaces.firstIndex(where: { $0.id == update.id }) {
-                state.spaces[i].name = update.value.name
-                state.spaces[i].icon = update.value.icon
-                state.spaces[i].theme = update.value.theme
-                state.spaces[i].profileID = update.value.profileID
-                state.spaces[i].pinned = SyncedSpace.adopting(update.value.pinned, over: state.spaces[i].pinned)
-            } else {
-                state.spaces.append(Space(id: update.id, name: update.value.name, icon: update.value.icon,
-                                          theme: update.value.theme, pinned: update.value.pinned, today: [],
-                                          selectedItemID: nil, profileID: update.value.profileID))
-            }
-        }
-        if let layout {
-            state.favorites = SyncedSpace.adopting(layout.favorites, over: state.favorites)
-            if state.profiles != layout.profiles { state.profiles = layout.profiles }
-            let order = Dictionary(uniqueKeysWithValues: layout.spaceOrder.enumerated().map { ($1, $0) })
-            let sorted = state.spaces.enumerated().sorted { a, b in
-                (order[a.element.id] ?? Int.max, a.offset) < (order[b.element.id] ?? Int.max, b.offset)
-            }.map(\.element)
-            if sorted.map(\.id) != state.spaces.map(\.id) { state.spaces = sorted }
-        }
-
-        var after = ids(state.favorites)
-        for space in state.spaces { after.formUnion(ids(space.pinned + space.today)) }
-        for gone in before.subtracting(after) {
-            unload(gone)
-            repairSelections(gone, replacement: nil)
-        }
-        for session in sessions { session.refreshIfNeeded() }
-    }
-
     // MARK: Notes
 
     /// A new empty note at the top of Today in `spaceID`.
