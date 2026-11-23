@@ -17,6 +17,7 @@ enum SmokeScenario {
         MainActor.assumeIsolated {
             switch name {
             case "basic": basic(delegate)
+            case "focus": focus(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -62,6 +63,67 @@ enum SmokeScenario {
                     }
                 }
             }
+        }
+    }
+
+    /// Typing reaches the page, ⌘T reaches Brick's command bar, and Chrome creates no windows of its own.
+    @MainActor private static func focus(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        target.session.openTab("https://example.com/")
+        var tab: BKTab?
+        var itemID: UUID?
+        var waited = 0.0
+        poll(every: 0.1, until: {
+            waited += 0.1
+            guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
+            tab = t
+            itemID = id
+            let live = target.store.live[id]
+            return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
+        }) {
+            guard let tab, let itemID else { log("no tab"); finish(); return }
+            after(1.0) {
+                // A page with a single focused input (data: URLs are treated as searches by the address logic).
+                tab.evaluate(withUserGesture: "document.body.innerHTML = '<input id=i>'; document.getElementById('i').focus()")
+                tab.focusPage()
+                after(0.5) {
+                    let main = NSApp.mainWindow.map { String(describing: type(of: $0)) } ?? "nil"
+                    let key = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"
+                    log("main=\(main) key=\(key)")
+                    press("a", keyCode: 0)
+                    press("b", keyCode: 11)
+                    after(0.7) {
+                        tab.evaluate(withUserGesture: "document.title = document.getElementById('i').value")
+                        after(1.0) {
+                            log("typed=\(target.store.live[itemID]?.title ?? "nil")")
+                            press("t", keyCode: 17, flags: .command)
+                            after(0.7) {
+                                let open = NSApp.windows.contains { $0 is NSPanel && $0.isVisible && $0.parent === target.window }
+                                log("command bar open=\(open ? 1 : 0)")
+                                // Windows CEF created for itself: CEF windows that are not one of Brick's tab page windows.
+                                let pageWindows = target.store.live.keys.compactMap { target.store.tabFor($0)?.pageWindow }
+                                let chrome = NSApp.windows.filter {
+                                    String(describing: type(of: $0)).contains("CefNSWindow") && !pageWindows.contains($0)
+                                }.count
+                                log("chrome windows=\(chrome)")
+                                log("done")
+                                finish()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends a key press (down and up) to the key window through the normal event path.
+    @MainActor private static func press(_ chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags = []) {
+        guard let window = NSApp.keyWindow else { log("press \(chars): no key window"); return }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: chars,
+                                               charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode) else { continue }
+            NSApp.sendEvent(event)
         }
     }
 

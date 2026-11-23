@@ -18,6 +18,9 @@
 #include "include/cef_browser.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_client.h"
+#include "include/cef_command_handler.h"
+#include "include/cef_context_menu_handler.h"
+#include "include/cef_id_mappers.h"
 #include "include/cef_version.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_parser.h"
@@ -585,9 +588,60 @@ class BKPopupClient : public BKBaseClient,
 class BKClient : public BKBaseClient,
                  public CefDisplayHandler,
                  public CefLifeSpanHandler,
-                 public CefLoadHandler {
+                 public CefLoadHandler,
+                 public CefCommandHandler,
+                 public CefContextMenuHandler {
  public:
   explicit BKClient(BKTab *tab) : tab_(tab) {}
+
+  // Chrome style only: Alloy keeps its default handling (no command or context-menu handler).
+  CefRefPtr<CefCommandHandler> GetCommandHandler() override { return BKEngine.usesChromeStyle ? this : nullptr; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return BKEngine.usesChromeStyle ? this : nullptr; }
+
+  // CefContextMenuHandler: remember the link under the pointer so "Open Link in New Tab/Window" can be
+  // routed into Brick (OnChromeCommand carries no URL).
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params,
+                           CefRefPtr<CefMenuModel>) override {
+    lastLinkURL_ = params->GetLinkUrl();
+  }
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> params, int,
+                            EventFlags) override {
+    if (!params->GetLinkUrl().empty()) lastLinkURL_ = params->GetLinkUrl();
+    return false;
+  }
+
+  // CefCommandHandler (Chrome style): Brick owns tabs, windows, history and navigation chrome, so Chrome's
+  // own commands for those do nothing. Page-level commands (copy, paste, find, zoom, ...) fall through.
+  bool OnChromeCommand(CefRefPtr<CefBrowser>, int command_id, cef_window_open_disposition_t) override {
+    static const char *const blockedNames[] = {
+        "IDC_NEW_TAB", "IDC_NEW_WINDOW", "IDC_NEW_INCOGNITO_WINDOW", "IDC_CLOSE_TAB", "IDC_CLOSE_WINDOW",
+        "IDC_RESTORE_TAB", "IDC_SELECT_NEXT_TAB", "IDC_SELECT_PREVIOUS_TAB", "IDC_SHOW_HISTORY",
+        "IDC_SHOW_DOWNLOADS", "IDC_SHOW_BOOKMARK_MANAGER", "IDC_OPTIONS", "IDC_FOCUS_LOCATION",
+        "IDC_FOCUS_SEARCH", "IDC_CONTENT_CONTEXT_OPENLINKNEWTAB", "IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW"};
+    static std::map<int, std::string> blocked;  // id -> name, looked up once (ids are version-specific)
+    static int openLinkTab = -1, openLinkWindow = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      for (const char *name : blockedNames) {
+        int id = cef_id_for_command_id_name(name);
+        if (id >= 0) blocked[id] = name;
+      }
+      openLinkTab = cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKNEWTAB");
+      openLinkWindow = cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW");
+    });
+    auto it = blocked.find(command_id);
+    static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
+    if (it == blocked.end()) {
+      if (debug) NSLog(@"[page] chrome command %d allowed", command_id);
+      return false;
+    }
+    if (debug) NSLog(@"[page] chrome command %s blocked", it->second.c_str());
+    if ((command_id == openLinkTab || command_id == openLinkWindow) && !lastLinkURL_.empty()) {
+      BKTab *tab = tab_;
+      [tab.delegate tab:tab requestsNewTabWithURL:BKString(lastLinkURL_) foreground:YES];
+    }
+    return true;
+  }
 
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -711,6 +765,7 @@ class BKClient : public BKBaseClient,
 
  private:
   __weak BKTab *tab_;
+  CefString lastLinkURL_;
   IMPLEMENT_REFCOUNTING(BKClient);
 };
 
@@ -1020,6 +1075,18 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 
 - (NSWindow *)pageWindow { return _pageWindow; }
 
+- (void)focusPage {
+  if (!BKEngine.usesChromeStyle) {
+    [_view.window makeFirstResponder:self.browserView ?: _view];
+    if (_browser) _browser->GetHost()->SetFocus(true);
+    return;
+  }
+  if (!_pageWindow || !_pageWindow.isVisible) return;
+  [_pageWindow makeKeyWindow];
+  if (_browser) _browser->GetHost()->SetFocus(true);
+  [_view.window makeMainWindow];  // the page window is only key; Brick's window stays main
+}
+
 - (void)activate {
   if (_closing) return;
   if (BKEngine.usesChromeStyle) { [self bk_activateChromeStyle]; return; }
@@ -1085,6 +1152,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
     return;
   }
   _pageWindow = ns;
+  [BKTab bk_trackPageWindow:ns];
   ns.opaque = NO;
   ns.backgroundColor = NSColor.clearColor;
   ns.hasShadow = NO;
@@ -1094,6 +1162,25 @@ class BKPageWindowDelegate : public CefWindowDelegate {
   ns.contentView.layer.cornerCurve = kCACornerCurveContinuous;
   ns.contentView.layer.masksToBounds = YES;
   [self bk_syncPageWindow];
+}
+
+/// Whenever a page window becomes key or main, its parent (the Brick window) is made main again in the same
+/// run-loop turn, so NSApp.mainWindow stays the Brick window and the page window is only key.
++ (void)bk_trackPageWindow:(NSWindow *)window {
+  static NSHashTable<NSWindow *> *pageWindows;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    pageWindows = [NSHashTable weakObjectsHashTable];
+    void (^keepMain)(NSNotification *) = ^(NSNotification *note) {
+      NSWindow *w = note.object;
+      if (![pageWindows containsObject:w]) return;
+      NSWindow *parent = w.parentWindow;
+      if (parent && !parent.isMainWindow) [parent makeMainWindow];
+    };
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:keepMain];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeMainNotification object:nil queue:nil usingBlock:keepMain];
+  });
+  [pageWindows addObject:window];
 }
 
 - (void)bk_pageWindowDestroyed {

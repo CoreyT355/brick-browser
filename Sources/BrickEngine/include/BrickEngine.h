@@ -129,6 +129,8 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 /// Chrome style only: the frameless window that shows this tab's page (nil in Alloy style or before activation).
 @property (nonatomic, readonly, nullable) NSWindow *pageWindow;
 
+/// Gives the page keyboard focus. Chrome style: the page window becomes key while the Brick window stays main.
+- (void)focusPage;
 /// Creates the browser if needed (view must be in a window) and marks it visible.
 - (void)activate;
 /// Hides the browser and lets Chromium throttle it.

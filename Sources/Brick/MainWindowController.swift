@@ -490,7 +490,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func closeFind() {
         findHost.isHidden = true
         shownTab?.stopFinding()
-        if let browserView = shownTab?.view { window?.makeFirstResponder(browserView) }
+        shownTab?.focusPage()
     }
 
     /// Where the window's traffic lights are: distance of their centre from the top of the window,
