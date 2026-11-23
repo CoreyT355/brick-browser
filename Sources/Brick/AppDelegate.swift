@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("Capture", "camera.viewfinder", "⌘⇧2") { [self] in capture(nil) },
             action("Open Library", "books.vertical", "⌘⇧L") { [self] in openLibrary(nil) },
             action("Open Settings", "gearshape", "⌘,") { [self] in openSettings(nil) },
+            action("Check for Updates", "arrow.down.circle") { [self] in checkForUpdates(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
         ]
         for (i, space) in store.state.spaces.enumerated() {
@@ -261,7 +262,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LibraryWindowController.show(store: store, section: section) { [weak self] in self?.session }
     }
     @objc func showAbout(_ sender: Any?) {
+        let info = Bundle.main.infoDictionary
+        let versionLine = aboutVersionLine(appVersion: info?["CFBundleShortVersionString"] as? String,
+                                           build: info?["CFBundleVersion"] as? String,
+                                           cefVersion: BKEngine.cefVersion())
         let text = """
+        \(versionLine)
+
         Brick is free software released under the GNU General Public License v3 (GPLv3). It is provided “as is”, without warranty of any kind, and security updates are best-effort.
 
         Built on the Chromium Embedded Framework (CEF 158, BSD license) and Chromium. Ad blocking uses uBlock Origin's filtering engines (GPLv3).
@@ -274,6 +281,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
         ])
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+    @objc func checkForUpdates(_ sender: Any?) {
+        if let url = releasesURL(from: Bundle.main.infoDictionary ?? [:]) {
+            session?.openTab(url.absoluteString)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Updates aren't set up for this build"
+        alert.informativeText = "Download the latest Brick from the place you got it, and compare its version with Brick > About Brick."
+        alert.addButton(withTitle: "OK")
+        alert.alertStyle = .informational
+        alert.runModal()
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
     @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
@@ -305,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         submenu("Brick", [
             item("About Brick", #selector(showAbout), target: self),
+            item("Check for Updates…", #selector(checkForUpdates), "", target: self),
             .separator(),
             item("Settings…", #selector(openSettings), ",", target: self),
             .separator(),

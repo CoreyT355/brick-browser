@@ -63,6 +63,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)shutdown;
 /// Closes every live browser, then calls completion on the main thread.
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion;
+/// CEF's compile-time version string (CEF_VERSION), e.g. 158.0.3+g8c29be2+chromium-158.0.8127.18.
++ (NSString *)cefVersion;
 @end
 
 /// Per-site custom CSS and JavaScript ("boosts"), injected by each renderer when a page's JS context is created.

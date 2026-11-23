@@ -18,6 +18,7 @@
 #include "include/cef_browser.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_client.h"
+#include "include/cef_version.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
@@ -701,6 +702,7 @@ static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Pr
 + (void)runMessageLoop { CefRunMessageLoop(); }
 + (void)quitMessageLoop { CefQuitMessageLoop(); }
 + (void)shutdown { CefShutdown(); }
++ (NSString *)cefVersion { return @(CEF_VERSION); }
 
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion {
   if (gBrowsers.empty()) {
