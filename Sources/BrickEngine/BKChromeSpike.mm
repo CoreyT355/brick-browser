@@ -245,7 +245,7 @@ static void SpikeRunScriptA(CefRefPtr<CefBrowser> browser, CefRefPtr<SpikeClient
     SpikeEval(browser, client, @"chrome-extensions",
               "(() => { try { const m = document.querySelector('extensions-manager');"
               "const l = m.shadowRoot.querySelector('extensions-item-list');"
-              "const items = [...l.shadowRoot.querySelectorAll('extensions-item')].map(i => ({name: i.data.name, state: i.data.state, errors: (i.data.runtimeErrors || []).length + (i.data.manifestErrors || []).length}));"
+              "const items = [...l.shadowRoot.querySelectorAll('extensions-item')].map(i => ({name: i.data.name, id: i.data.id, state: i.data.state, errors: (i.data.runtimeErrors || []).length + (i.data.manifestErrors || []).length, views: (i.data.views || []).map(v => v.type)}));"
               "return JSON.stringify({href: location.href, title: document.title, manager: true, items}); }"
               "catch (e) { return JSON.stringify({href: location.href, title: document.title, manager: !!document.querySelector('extensions-manager'), error: String(e)}); } })()");
   });

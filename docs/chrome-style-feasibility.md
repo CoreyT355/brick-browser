@@ -213,11 +213,23 @@ its UI and background behavior worked afterwards, or what happens on a second la
 needed the request handler to let the traffic through (the spike's handler logged `request OnBeforeResourceLoad`
 for `chromewebstore.google.com`).
 
+**A real extension, loaded unpacked: loads and its service worker runs.** The extension installed in the Web
+Store trial was Color Picker - Eyedropper Tool 1.0.9 (Manifest V3; `storage` and `activeTab`; a content script on
+`https://*/*`, a background service worker and a popup). Copied out of the spike's throwaway profile and passed
+through `BRICK_SPIKE_EXTENSIONS`, it appears next to the test extension in `chrome://extensions` with the same
+id the Web Store gave it, enabled, zero errors, and a running service worker:
+```
+[ext-spike] real extension real-colorpicker: name=__MSG_name__ version=1.0.9 manifest_version=3
+[ext-spike] A chrome-extensions ok=1 value={"href":"chrome://extensions/", ... ,"items":[{"name":"Brick Spike Extension (permissions)","id":"fniffbjfmdgdopnaggjdcnkcdcageiih","state":"ENABLED","errors":0,"views":["EXTENSION_SERVICE_WORKER_BACKGROUND"]},{"name":"Color Picker - Eyedropper Tool","id":"phillbeieoddghchonmfebjhclflpoaj","state":"ENABLED","errors":0,"views":["EXTENSION_SERVICE_WORKER_BACKGROUND"]}]}
+```
+Not observed: the extension's popup, its eyedropper working on a page, and its content script's effect. So this
+shows a real Web Store extension is accepted and its worker runs, not that its features work end to end.
+
 ### Still open
 
-- **Real extensions loaded from unpacked folders (Bitwarden, Dark Reader, uBlock Origin Lite):** none were
-  provided through `BRICK_SPIKE_EXTENSIONS`, so this is **not tested**. The Web Store install above is the only
-  evidence that a real extension can be added, and its behavior afterwards was not checked.
+- **Other real extensions (Bitwarden, Dark Reader, uBlock Origin Lite):** only one real extension was tested
+  (below); a password manager or a blocker may stress more of the platform, such as native messaging, DNR rules
+  and cross-origin requests, and was **not tested**.
 - Why `profile-C` and `Profile 2` make `CreateBrowserView` fail, and a real (hardware) keyboard check of
   shortcut routing.
 
