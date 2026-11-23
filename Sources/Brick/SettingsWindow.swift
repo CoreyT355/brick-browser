@@ -13,34 +13,72 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private init(store: BrowserStore) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 420),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Settings"
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: SettingsView(store: store))
+        window.setContentSize(NSSize(width: 700, height: 420))
         window.center()
-        window.setFrameAutosaveName("BrickSettingsWindow")
+        window.setFrameAutosaveName("BrickSettingsWindow2")
         super.init(window: window)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 }
 
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, adblock, appearance, profiles, airTraffic, boosts
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .adblock: "Ad Blocker"
+        case .appearance: "Appearance"
+        case .profiles: "Profiles"
+        case .airTraffic: "Air Traffic Control"
+        case .boosts: "Boosts"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .adblock: "shield.lefthalf.filled"
+        case .appearance: "sidebar.right"
+        case .profiles: "person.2"
+        case .airTraffic: "airplane"
+        case .boosts: "paintbrush.pointed"
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: BrowserStore
+    @State private var pane: SettingsPane = .general
     @ObservedObject private var settings = BrickSettings.shared
 
     var body: some View {
         // The extension point: later phases add a tab here (Profiles, Air Traffic Control, Appearance…).
-        TabView {
-            general.tabItem { Label("General", systemImage: "gearshape") }
-            AdblockSettingsTab(store: store).tabItem { Label("Ad Blocker", systemImage: "shield.lefthalf.filled") }
-            AppearanceSettingsTab().tabItem { Label("Appearance", systemImage: "sidebar.right") }
-            ProfilesSettingsTab(store: store).tabItem { Label("Profiles", systemImage: "person.2") }
-            AirTrafficSettingsTab(store: store).tabItem { Label("Air Traffic Control", systemImage: "airplane") }
-            BoostsSettingsTab(store: store).tabItem { Label("Boosts", systemImage: "paintbrush.pointed") }
+        HStack(spacing: 0) {
+            List(SettingsPane.allCases, selection: $pane) { p in
+                Label(p.title, systemImage: p.icon).tag(p)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 190)
+            Divider()
+            Group {
+                switch pane {
+                case .general: general
+                case .adblock: AdblockSettingsTab(store: store)
+                case .appearance: AppearanceSettingsTab()
+                case .profiles: ProfilesSettingsTab(store: store)
+                case .airTraffic: AirTrafficSettingsTab(store: store)
+                case .boosts: BoostsSettingsTab(store: store)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 520, height: 360)
+        .frame(width: 700, height: 420)
     }
 
     private var general: some View {
