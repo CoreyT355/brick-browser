@@ -75,7 +75,7 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 - Debug: run with `BRICK_ADBLOCK_DEBUG=1` to log blocked requests and per-frame page scripts to stderr.
 - **Procedural filters and redirects:** `:has-text()`, `:upward()` and similar run through uBlock's own procedural filterer in the page, and `$redirect` filters are answered with uBlock's stub resources (`Resources/Adblock/ubo-resources.json`).
 - **Query-parameter stripping:** `$removeparam` filters remove tracking parameters from requests before they are sent, using uBlock's own logic.
-- **Not implemented yet:** HTML filtering and response-header filtering.
+- **Not implemented yet:** HTML filtering and response-header filtering. See docs/html-filtering-feasibility.md.
 
 ## Privacy
 
