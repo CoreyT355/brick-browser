@@ -10,19 +10,27 @@ guard BKEngine.loadFramework() else {
     fatalError("Brick: could not load Chromium Embedded Framework. Run scripts/bundle.sh and launch build/Brick.app.")
 }
 
+// Chrome-style runtime spike (docs/chrome-style-feasibility.md): no Brick windows, a throwaway cache, and
+// none of the user's data. Off unless BRICK_CHROME_SPIKE is set.
+let spikeEnv = ProcessInfo.processInfo.environment
+let chromeSpike = !(spikeEnv["BRICK_CHROME_SPIKE"] ?? "").isEmpty
+
 // 2. CEF requires our NSApplication subclass to be the shared application.
 let app = BKApplication.shared
-let delegate = AppDelegate()
+let delegate: AppDelegate? = chromeSpike ? nil : AppDelegate()
 app.delegate = delegate
 
 // 3. Start Chromium, then hand the main thread to its message loop (which runs NSApp).
-AdblockService.configureDirectory()  // before start: renderers need the path
-let cachePath = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
+if !chromeSpike { AdblockService.configureDirectory() }  // before start: renderers need the path
+let cachePath = chromeSpike
+    ? (spikeEnv["BRICK_CHROME_CACHE"] ?? NSTemporaryDirectory() + "brick-chrome-spike")
+    : BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
 guard BKEngine.start(withCachePath: cachePath) else {
     // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):
     // that is a normal second launch, not a crash.
     exit(0)
 }
+if chromeSpike { BKRunChromeSpike(spikeEnv["BRICK_CHROME_URL"] ?? "https://example.com/") }
 BKEngine.runMessageLoop()
 
 // 4. All browsers are closed (see AppDelegate.applicationShouldTerminate).

@@ -52,6 +52,9 @@ NS_ASSUME_NONNULL_BEGIN
                  trusted:(NSIndexSet *)trusted;
 @end
 
+/// Spike only (BRICK_CHROME_SPIKE); see docs/chrome-style-feasibility.md.
+FOUNDATION_EXPORT void BKRunChromeSpike(NSString *startURL);
+
 @interface BKEngine : NSObject
 /// Loads "Chromium Embedded Framework.framework" from Contents/Frameworks. Call first.
 + (BOOL)loadFramework;

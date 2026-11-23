@@ -82,6 +82,8 @@ Fallback, not implemented: a WebExtension subset in Brick itself. Brick already 
 
 ## Recommendation
 
+Follow-up: Chrome-style runtime via CEF Views was spiked separately; see docs/chrome-style-feasibility.md.
+
 **No-go** for general Chrome extension support on CEF 158 with Brick's current embedding.
 
 - Real extensions depend on `chrome.storage`, `scripting`, `webRequest` and `declarativeNetRequest`, which are missing in the Alloy runtime that `SetAsChild` forces; there is no toolbar or extension management UI either, and Chrome style would mean replacing the page embedding with CEF Views.
