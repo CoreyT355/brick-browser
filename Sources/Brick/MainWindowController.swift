@@ -768,8 +768,6 @@ final class RootView: NSView {
 
     /// Which window edge the sidebar is on; changing it slides everything across (blend 0 -> 1).
     private(set) var side: SidebarSide = .left
-    /// The traffic lights' resting positions, to offset them while the floating panel shows.
-    private var lightsOrigin: NSPoint?
     private var previousSide: SidebarSide = .left
     private var sideBlend: CGFloat = 1
     private var sideAnimationStart: CFTimeInterval?
@@ -964,9 +962,10 @@ final class RootView: NSView {
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
         if rp > 0 && sidebarCollapsed {
-            // A floating rounded panel, inset from the window edges, sliding in over the page.
-            var panelFrame = frames(progress: rp).sidebar.insetBy(dx: 0, dy: 8)
-            panelFrame.origin.x += (side == .left ? 8 : -8) * rp
+            // A floating panel over the page. It stays flush with the window's top and sidebar edge so the
+            // traffic lights line up with its toolbar row, exactly as with the docked sidebar.
+            var panelFrame = frames(progress: rp).sidebar
+            panelFrame.size.height -= 8
             sidebar?.frame = panelFrame
             sidebar?.isHidden = false
             sidebar?.alphaValue = Double(rp)
@@ -1030,15 +1029,6 @@ final class RootView: NSView {
             button.alphaValue = lightsAlpha
             button.isHidden = lightsAlpha == 0
         }
-        // In the floating panel (inset 8pt) the lights' container moves with it so they line up with the toolbar row.
-        if let titlebar = window?.standardWindowButton(.closeButton)?.superview {
-            if lightsOrigin == nil { lightsOrigin = titlebar.frame.origin }
-            if let origin = lightsOrigin {
-                let shift = rp * (1 - p)
-                titlebar.setFrameOrigin(NSPoint(x: origin.x + 8 * shift, y: origin.y - 8 * shift))
-            }
-        }
-
         // The page starts below the traffic lights: with the sidebar hidden (they float over the top-left),
         // and always when the sidebar is on the right (the strip above the page is the window's top bar).
         let card = frames(progress: p).card
@@ -1083,7 +1073,7 @@ final class RootView: NSView {
     func updatePanelCorners() {
         guard let panel = panelBackground, let gradient = panel.layer?.sublayers?.first as? CAGradientLayer else { return }
         CATransaction.setDisableActions(true)
-        gradient.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        gradient.maskedCorners = side == .left ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
         panel.layer?.shadowOffset = CGSize(width: side == .left ? 2 : -2, height: 0)
     }
 

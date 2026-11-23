@@ -19,7 +19,9 @@ app.delegate = delegate
 AdblockService.configureDirectory()  // before start: renderers need the path
 let cachePath = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
 guard BKEngine.start(withCachePath: cachePath) else {
-    fatalError("Brick: CefInitialize failed")
+    // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):
+    // that is a normal second launch, not a crash.
+    exit(0)
 }
 BKEngine.runMessageLoop()
 
