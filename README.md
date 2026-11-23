@@ -87,7 +87,7 @@ Brick has no accounts, analytics, telemetry or crash reporting. Everything is st
 - `Adblock/`, `Captures/` – filter lists and screenshots
 
 Network traffic beyond the sites you visit: filter-list downloads from `easylist.to` and
-`ublockorigin.github.io` (at launch and every 6 hours; they see your IP and a `Brick` user agent), and
+`ublockorigin.github.io` (when the saved lists are older than 4 days, checked at launch and every 6 hours; they see your IP and a `Brick` user agent), and
 your search queries go to the chosen search engine. Chromium's background services (component updates,
 domain reliability, pings, phishing-detection uploads, crash upload) are switched off.
 
@@ -127,11 +127,35 @@ BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_
 
 `--dry-run` prints the signing and packaging commands without running them. `BRICK_SIGN_IDENTITY=-` signs ad hoc and skips notarization, which is enough to test the packaging.
 
+## Maintaining Brick
+
+Chromium ships security fixes roughly weekly and a new stable about every 4 weeks, so check at least monthly and promptly after a Chrome security release (https://chromereleases.googleblog.com).
+
+1. Check for a newer CEF (exit code 10 means an update exists):
+
+   ```bash
+   scripts/check-cef-update.sh
+   ```
+
+2. Update CEF to the latest stable, or pin a version. CEF API changes can break `BrickEngine`; fix the build before releasing.
+
+   ```bash
+   scripts/fetch-cef.sh
+   ```
+
+3. Rebuild and smoke-test: run `scripts/bundle.sh`, launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
+4. Bump the version in `Resources/Info.plist`: `CFBundleShortVersionString` (user-facing, e.g. 0.1.1) and `CFBundleVersion` (increase by 1 every release).
+5. Release a signed, notarized DMG, then verify it:
+
+   ```bash
+   BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_PROFILE=brick-notary scripts/release.sh
+   spctl -a -vv build/Brick.app
+   ```
+
+6. Publish: commit, tag `vX.Y.Z`, push the source and upload `build/Brick.dmg` next to it (GPLv3: the source for each published DMG must stay available). Set `BrickReleasesURL` in `Resources/Info.plist` to the releases page once it exists so Brick > Check for Updates… works.
+
 ## Known gaps / next steps
 
-- **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files. A release build still needs Developer ID signing and notarization.
+- **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
 - **Stored permission choices** can't be reviewed or reset yet (see Permissions above).
-- **Chrome extensions:** CEF's Chrome runtime can load extensions, but there is no UI for them yet.
-- **Split view:** the model supports adding it as another `SidebarItem.Kind`; the UI isn't built.
-- **History and omnibox suggestions:** the command bar only searches open and pinned tabs.
-- **Signing:** builds are ad-hoc signed. Distribution needs a Developer ID, hardened runtime and notarization.
+- **Chrome extensions:** not supported; CEF's Alloy runtime, which Brick needs for embedded views, cannot load them (see docs/extensions-feasibility.md).
