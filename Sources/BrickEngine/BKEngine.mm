@@ -190,6 +190,12 @@ static BOOL BKUseMockKeychain() {
 class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  /// Launching Brick again while it runs (Dock click, `open`, another build) must not make CEF open a stray
+  /// Chrome-style "New Tab - Chromium" window in the running instance: just bring the app forward.
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line, const CefString &current_directory) override {
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp activateIgnoringOtherApps:YES]; });
+    return true;
+  }
   void OnBeforeCommandLineProcessing(const CefString &process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (process_type.empty() && BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
