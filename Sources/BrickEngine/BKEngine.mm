@@ -199,6 +199,13 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString &process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (process_type.empty() && BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
+    // Privacy: no Chromium background services (component updates, domain reliability, pings,
+    // phishing-detection uploads, crash upload). Child processes inherit these from the browser process.
+    if (process_type.empty()) {
+      for (const char *sw : {"disable-background-networking", "disable-component-update", "disable-domain-reliability",
+                             "disable-client-side-phishing-detection", "no-pings", "disable-breakpad", "disable-sync"})
+        command_line->AppendSwitch(sw);
+    }
     // Extensions feasibility spike (docs/extensions-feasibility.md). Off unless BRICK_EXT_SPIKE is set.
     if (process_type.empty() && getenv("BRICK_EXT_SPIKE")) {
       const char *path = getenv("BRICK_EXT_PATH");

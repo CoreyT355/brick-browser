@@ -133,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("New Private Window", "theatermasks", "⌘⇧N") { [self] in newPrivateWindow(nil) },
             action("New Folder", "folder.badge.plus") { [self] in newFolder(nil) },
             action("Clear Today", "trash") { [self] in session?.clearToday() },
+            action("Clear Browsing Data", "eraser") { [self] in clearBrowsingData(nil) },
             action("Toggle Ad Blocker on This Site", "shield.lefthalf.filled") { [self] in
                 guard let id = session?.selectedItemID,
                       let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
@@ -243,6 +244,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .warning
         if alert.runModal() == .alertFirstButtonReturn { HistoryStore.shared.clear() }
     }
+    @objc func clearBrowsingData(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Clear browsing data?"
+        alert.informativeText = "Removes history, cookies (you will be signed out of sites), cached files and certificate exceptions in every profile. Pinned tabs, favorites and the archive stay. Private windows are not affected."
+        alert.addButton(withTitle: "Clear Data")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        BrowserStore.clearBrowsingData(profileIDs: store.state.profiles.map(\.id)) {}
+    }
     @objc func openLibrary(_ sender: Any?) { showLibrary(.downloads) }
     func showLibrary(_ section: LibrarySection) {
         LibraryWindowController.show(store: store, section: section) { [weak self] in self?.session }
@@ -331,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Forward", #selector(goForward), "]", target: self),
             .separator(),
             item("Clear History…", #selector(clearHistory), "", target: self),
+            item("Clear Browsing Data…", #selector(clearBrowsingData), "", target: self),
         ])
         submenu("Tabs", [
             item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),

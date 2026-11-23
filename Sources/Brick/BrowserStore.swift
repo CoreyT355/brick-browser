@@ -357,6 +357,22 @@ final class BrowserStore: NSObject, ObservableObject {
         return tab
     }
 
+    // MARK: Privacy
+
+    /// Clears history plus cookies, HTTP cache and certificate exceptions in the default profile and every
+    /// named profile. (Private windows keep nothing on disk, so they are not touched.) Runs `completion` on main.
+    static func clearBrowsingData(profileIDs: [UUID], completion: @escaping () -> Void) {
+        HistoryStore.shared.clear()
+        var profiles = [BKProfile.default()]
+        profiles += profileIDs.map { BKProfile(identifier: $0.uuidString) }
+        let group = DispatchGroup()
+        for p in profiles {
+            group.enter()
+            p.clearAllData { group.leave() }
+        }
+        group.notify(queue: .main, execute: completion)
+    }
+
     // MARK: Profiles
 
     private struct LiveProfile { var id: UUID? }

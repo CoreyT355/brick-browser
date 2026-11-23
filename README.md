@@ -76,6 +76,25 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 - **Procedural filters and redirects:** `:has-text()`, `:upward()` and similar run through uBlock's own procedural filterer in the page, and `$redirect` filters are answered with uBlock's stub resources (`Resources/Adblock/ubo-resources.json`).
 - **Not implemented yet:** HTML filtering and response-header filtering and `$removeparam`.
 
+## Privacy
+
+Brick has no accounts, analytics, telemetry or crash reporting. Everything is stored locally in
+`~/Library/Application Support/Brick/`:
+
+- `State.json` – spaces, tabs, pinned tabs, folders (plain JSON)
+- `History.json` – visited URLs, titles, visit counts (plain JSON)
+- `Chromium/` – cookies, cache, site storage, per profile
+- `Adblock/`, `Captures/` – filter lists and screenshots
+
+Network traffic beyond the sites you visit: filter-list downloads from `easylist.to` and
+`ublockorigin.github.io` (at launch and every 6 hours; they see your IP and a `Brick` user agent), and
+your search queries go to the chosen search engine. Chromium's background services (component updates,
+domain reliability, pings, phishing-detection uploads, crash upload) are switched off.
+
+Controls: **New Private Window** (⌘⇧N) keeps nothing on disk. **History > Clear Browsing Data…** removes
+history, cookies, cache and certificate exceptions in every profile (it does not clear localStorage or
+IndexedDB; deleting a profile does). **History > Clear History…** removes history only.
+
 ## Release
 
 `scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`.
