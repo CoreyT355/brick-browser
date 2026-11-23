@@ -258,6 +258,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showLibrary(_ section: LibrarySection) {
         LibraryWindowController.show(store: store, section: section) { [weak self] in self?.session }
     }
+    @objc func showAbout(_ sender: Any?) {
+        let text = """
+        Brick is free software released under the GNU General Public License v3 (GPLv3). It is provided “as is”, without warranty of any kind, and security updates are best-effort.
+
+        Built on the Chromium Embedded Framework (CEF 158, BSD license) and Chromium. Ad blocking uses uBlock Origin's filtering engines (GPLv3).
+
+        Brick is not affiliated with or endorsed by Google, the Chromium project or The Browser Company (Arc).
+
+        Full license texts are in Brick.app/Contents/Resources/Licenses.
+        """
+        let credits = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
     @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
 
@@ -287,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         submenu("Brick", [
-            item("About Brick", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About Brick", #selector(showAbout), target: self),
             .separator(),
             item("Settings…", #selector(openSettings), ",", target: self),
             .separator(),

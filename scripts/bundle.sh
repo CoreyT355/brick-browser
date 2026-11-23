@@ -37,6 +37,7 @@ mkdir -p "$APP/Contents/Resources/Adblock" "$APP/Contents/Resources/Licenses"
 cp "$ROOT/Resources/Adblock/ubo-engine.js" "$ROOT/Resources/Adblock/ubo-resources.json" "$APP/Contents/Resources/Adblock/"
 cp "$ROOT/Resources/Licenses/"* "$APP/Contents/Resources/Licenses/"
 cp "$CEF/CREDITS.html" "$APP/Contents/Resources/Licenses/CEF-CREDITS.html"
+cp "$ROOT/third_party/cef/LICENSE.txt" "$APP/Contents/Resources/Licenses/CEF-LICENSE.txt"
 ditto "$FRAMEWORK" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
 
 for SUFFIX in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do

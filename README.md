@@ -95,6 +95,21 @@ Controls: **New Private Window** (⌘⇧N) keeps nothing on disk. **History > Cl
 history, cookies, cache and certificate exceptions in every profile (it does not clear localStorage or
 IndexedDB; deleting a profile does). **History > Clear History…** removes history only.
 
+## Disclaimer, credits and licenses
+
+Brick is free software under the GPLv3 ([LICENSE](LICENSE)). It is provided **as is, without warranty
+or support**. A browser is a security-sensitive program and Brick's security updates are best-effort;
+use it accordingly. It is not affiliated with or endorsed by Google, the Chromium project or The
+Browser Company (Arc); those names are used only to describe compatibility.
+
+Built on the [Chromium Embedded Framework](https://bitbucket.org/chromiumembedded/cef) (BSD) and
+Chromium. Ad blocking uses [uBlock Origin](https://github.com/gorhill/uBlock)'s engines (GPLv3). Full
+notices ship in the app under `Contents/Resources/Licenses` (`THIRD_PARTY_NOTICES.md`,
+`CEF-LICENSE.txt`, `CEF-CREDITS.html`, `GPLv3.txt`). The GPLv3 requires the complete source to be
+available wherever you distribute a build: keep this repository public alongside any download.
+
+Report security problems as described in [SECURITY.md](SECURITY.md).
+
 ## Release
 
 `scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`.
