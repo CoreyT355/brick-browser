@@ -550,9 +550,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Trackpad gestures
 
     private var gestureMonitor: Any?
-    private var scrollX: CGFloat = 0
-    private var scrollY: CGFloat = 0
-    private var spaceSwipeFired = false
+    private var spaceSwipe = SpaceSwipeTracker()
 
     /// Arc-style gestures. The monitor never swallows events, so page and sidebar scrolling are unaffected.
     private func installGestures() {
@@ -576,18 +574,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // Two-finger horizontal swipe on the sidebar switches Spaces. It fires once, as soon as the
             // swipe is clearly horizontal and long enough, instead of waiting for the fingers to lift.
             guard x < sidebarEdge, event.hasPreciseScrollingDeltas else { return }
-            if event.phase == .mayBegin || event.phase == .began {
-                scrollX = 0; scrollY = 0; spaceSwipeFired = false
+            let phase: ScrollPhase
+            switch event.phase {
+            case .mayBegin: phase = .mayBegin
+            case .began: phase = .began
+            case .changed: phase = .changed
+            case .ended: phase = .ended
+            case .cancelled: phase = .cancelled
+            default: phase = event.momentumPhase.isEmpty ? .none : .momentum
             }
-            guard event.phase != [] || event.momentumPhase == [] else { return }  // ignore momentum after lift-off
-            if event.phase == .changed || event.phase == .began {
-                scrollX += event.scrollingDeltaX; scrollY += event.scrollingDeltaY
-                if !spaceSwipeFired, abs(scrollX) > 40, abs(scrollX) > 1.5 * abs(scrollY) {
-                    spaceSwipeFired = true
-                    session.selectAdjacentSpace(scrollX > 0 ? -1 : 1)
-                }
+            if let delta = spaceSwipe.handle(phase: phase, deltaX: Double(event.scrollingDeltaX),
+                                             deltaY: Double(event.scrollingDeltaY)) {
+                session.selectAdjacentSpace(delta)
             }
-            if event.phase == .ended || event.phase == .cancelled { scrollX = 0; scrollY = 0; spaceSwipeFired = false }
         default:
             break
         }
