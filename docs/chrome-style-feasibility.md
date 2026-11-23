@@ -199,10 +199,15 @@ masks=1`). Whether CEF's rendered content is actually clipped to it was not insp
 C); the earlier Alloy figure (about 1.12 GB, 5 helper processes) was for one tab, so the two numbers say
 nothing about each other. A fair comparison needs the same page count in each runtime.
 
+**Toolbar button and Extensions menu: shown.** Observed by the maintainer during
+`BRICK_SPIKE_HOLD=60 scripts/spike-extensions.sh V normal` (toolbar type `CEF_CTT_NORMAL`): the test extension's
+button and the puzzle-piece Extensions menu both appear in Chrome's toolbar in the spike window (log:
+`build/spike-ext/spike-V-normal.log`; the toolbar view reported `present=1 bounds=0,0 588x46`). So Chrome's own
+toolbar can host extension UI, at the cost of showing Chrome's toolbar inside Brick's page area, or Brick must
+build its own button and popup host.
+
 ### Still open
 
-- **Extension button in Chrome's toolbar and the Extensions menu:** needs someone to look at the window during
-  `BRICK_SPIKE_HOLD=60 scripts/spike-extensions.sh V normal`.
 - **Chrome Web Store install:** needs a human click during `scripts/spike-extensions.sh V webstore`.
 - **Real extensions (Bitwarden, Dark Reader, uBlock Origin Lite):** need unpacked folders passed through
   `BRICK_SPIKE_EXTENSIONS`; none were provided, so this is **not tested**.
