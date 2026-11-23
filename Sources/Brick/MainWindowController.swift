@@ -529,7 +529,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
             } else {
                 // The strip above the page (taller when the sidebar is collapsed).
-                let cardTop = root.inset * progress
+                let cardTop = root.inset
                 inBar = fromTop < cardTop && point.x > clearOfControls
             }
         } else {
@@ -768,6 +768,8 @@ final class RootView: NSView {
 
     /// Which window edge the sidebar is on; changing it slides everything across (blend 0 -> 1).
     private(set) var side: SidebarSide = .left
+    /// The traffic lights' resting positions, to offset them while the floating panel shows.
+    private var lightsOrigin: NSPoint?
     private var previousSide: SidebarSide = .left
     private var sideBlend: CGFloat = 1
     private var sideAnimationStart: CFTimeInterval?
@@ -942,8 +944,8 @@ final class RootView: NSView {
         let sidebarCollapsed = p == 0
 
         /// Frames for a given progress, blended between the previous and current side while the side animates.
-        // The page's margin shrinks to nothing as the sidebar collapses: collapsed, it fills the window.
-        let margin = inset * p
+        // The page keeps its frame (the margin around it) whether or not the sidebar is shown.
+        let margin = inset
         func frames(progress: CGFloat) -> ChromeFrames {
             let now = chromeFrames(bounds: bounds, side: side, sidebarWidth: sidebarWidth, progress: progress, inset: margin, revealWidth: 6)
             guard sideBlend < 1 else { return now }
@@ -1028,24 +1030,21 @@ final class RootView: NSView {
             button.alphaValue = lightsAlpha
             button.isHidden = lightsAlpha == 0
         }
-
-        // After the traffic lights on the left; top right (clear of the sidebar edge) when the sidebar is on the right.
-        var toggle = toggleFrame
-        if side == .right { toggle.origin.x = bounds.width - toggleFrame.width - 10 }
-        sidebarToggle?.frame = toggle
-        // Fade the collapsed toggle out while the panel shows.
-        if rp > 0 && p == 0 {
-            sidebarToggle?.alphaValue = 1 - rp
-        } else {
-            sidebarToggle?.alphaValue = 1 - p  // fades in as the sidebar's own copy slides away
+        // In the floating panel (inset 8pt) the lights' container moves with it so they line up with the toolbar row.
+        if let titlebar = window?.standardWindowButton(.closeButton)?.superview {
+            if lightsOrigin == nil { lightsOrigin = titlebar.frame.origin }
+            if let origin = lightsOrigin {
+                let shift = rp * (1 - p)
+                titlebar.setFrameOrigin(NSPoint(x: origin.x + 8 * shift, y: origin.y - 8 * shift))
+            }
         }
 
         // The page starts below the traffic lights: with the sidebar hidden (they float over the top-left),
         // and always when the sidebar is on the right (the strip above the page is the window's top bar).
         let card = frames(progress: p).card
-        let top = side == .right ? 34 * p : margin
+        // Right-hand sidebar: the strip above the page holds the traffic lights (collapsed: just the frame).
+        let top = side == .right ? margin + (34 - margin) * p : margin
         webCard?.frame = NSRect(x: card.minX, y: top, width: card.width, height: bounds.height - top - margin)
-        webCard?.layer?.cornerRadius = 10 * p
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
