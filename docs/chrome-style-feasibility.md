@@ -206,11 +206,18 @@ button and the puzzle-piece Extensions menu both appear in Chrome's toolbar in t
 toolbar can host extension UI, at the cost of showing Chrome's toolbar inside Brick's page area, or Brick must
 build its own button and popup host.
 
+**Chrome Web Store install: works.** Observed by the maintainer during `scripts/spike-extensions.sh V webstore`
+(Chrome-style window with the toolbar on, own throwaway profile): one extension, chosen by them, installed from
+the Web Store with "Add to Chrome" and no error. The spike did not record which extension it was, whether
+its UI and background behavior worked afterwards, or what happens on a second launch. Browsing the store only
+needed the request handler to let the traffic through (the spike's handler logged `request OnBeforeResourceLoad`
+for `chromewebstore.google.com`).
+
 ### Still open
 
-- **Chrome Web Store install:** needs a human click during `scripts/spike-extensions.sh V webstore`.
-- **Real extensions (Bitwarden, Dark Reader, uBlock Origin Lite):** need unpacked folders passed through
-  `BRICK_SPIKE_EXTENSIONS`; none were provided, so this is **not tested**.
+- **Real extensions loaded from unpacked folders (Bitwarden, Dark Reader, uBlock Origin Lite):** none were
+  provided through `BRICK_SPIKE_EXTENSIONS`, so this is **not tested**. The Web Store install above is the only
+  evidence that a real extension can be added, and its behavior afterwards was not checked.
 - Why `profile-C` and `Profile 2` make `CreateBrowserView` fail, and a real (hardware) keyboard check of
   shortcut routing.
 
