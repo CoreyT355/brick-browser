@@ -766,6 +766,31 @@ final class RootView: NSView {
     /// Height of the top bar row (the traffic lights' row).
     var chromeHeight: CGFloat = 32
 
+    static let panelInset: CGFloat = 16
+    private var panelLights: PanelLights?
+
+    /// Draws stand-in traffic lights inside the floating panel (the real ones can't be moved off their spot).
+    private func showPanelLights(in panel: NSRect, alpha: Double) {
+        guard side == .left else { return }
+        if panelLights == nil {
+            let lights = PanelLights()
+            addSubview(lights, positioned: .above, relativeTo: sidebar)
+            panelLights = lights
+        }
+        guard let lights = panelLights else { return }
+        if lights.superview === self, let sidebar, (subviews.firstIndex(of: lights) ?? 0) < (subviews.firstIndex(of: sidebar) ?? 0) {
+            lights.removeFromSuperview()
+            addSubview(lights, positioned: .above, relativeTo: sidebar)
+        }
+        lights.isHidden = false
+        lights.alphaValue = alpha
+        // Centred on the toolbar row, which is chromeHeight tall at the panel's top.
+        lights.frame = NSRect(x: panel.minX + 14, y: panel.minY + chromeHeight / 2 - lights.height / 2,
+                              width: lights.width, height: lights.height)
+    }
+
+    private func hidePanelLights() { panelLights?.isHidden = true }
+
     /// Which window edge the sidebar is on; changing it slides everything across (blend 0 -> 1).
     private(set) var side: SidebarSide = .left
     private var previousSide: SidebarSide = .left
@@ -962,11 +987,13 @@ final class RootView: NSView {
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
         if rp > 0 && sidebarCollapsed {
-            // A floating panel over the page. It stays flush with the window's top and sidebar edge so the
-            // traffic lights line up with its toolbar row, exactly as with the docked sidebar.
-            var panelFrame = frames(progress: rp).sidebar
-            panelFrame.size.height -= 8
+            // A floating panel over the page, 16pt from the window's top, bottom and sidebar edge.
+            var panelFrame = frames(progress: rp).sidebar.insetBy(dx: 0, dy: Self.panelInset)
+            panelFrame.origin.x += (side == .left ? Self.panelInset : -Self.panelInset) * rp
             sidebar?.frame = panelFrame
+            sidebar?.layer?.cornerRadius = 12
+            sidebar?.layer?.masksToBounds = true
+            showPanelLights(in: panelFrame, alpha: Double(rp))
             sidebar?.isHidden = false
             sidebar?.alphaValue = Double(rp)
 
@@ -1022,8 +1049,10 @@ final class RootView: NSView {
         // Collapsed means chrome-free (⌘S or the edge panel bring it back): no floating toggle bar.
         sidebarToggle?.isHidden = true
 
-        // The traffic lights belong to the sidebar: gone when it is collapsed, back with the edge panel.
-        let lightsAlpha = max(p, rp)
+        // The real traffic lights belong to the docked sidebar. In the floating panel (left side) stand-in lights
+        // are drawn inside it, so they can sit with the panel's own inset.
+        if !(rp > 0 && p == 0 && side == .left) { hidePanelLights() }
+        let lightsAlpha = p
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             guard let button = window?.standardWindowButton(kind) else { continue }
             button.alphaValue = lightsAlpha
@@ -1073,7 +1102,7 @@ final class RootView: NSView {
     func updatePanelCorners() {
         guard let panel = panelBackground, let gradient = panel.layer?.sublayers?.first as? CAGradientLayer else { return }
         CATransaction.setDisableActions(true)
-        gradient.maskedCorners = side == .left ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        gradient.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         panel.layer?.shadowOffset = CGSize(width: side == .left ? 2 : -2, height: 0)
     }
 
@@ -1141,4 +1170,36 @@ final class SwipeIndicator: NSView {
             if self?.alphaValue == 0 { self?.isHidden = true }
         })
     }
+}
+
+
+/// Three stand-in traffic lights for the floating sidebar panel.
+final class PanelLights: NSView {
+    let width: CGFloat = 52
+    let height: CGFloat = 12
+    private let kinds: [(NSColor, Selector)] = [
+        (NSColor(srgbRed: 1.00, green: 0.37, blue: 0.34, alpha: 1), #selector(closeWindow)),
+        (NSColor(srgbRed: 1.00, green: 0.74, blue: 0.18, alpha: 1), #selector(minimizeWindow)),
+        (NSColor(srgbRed: 0.16, green: 0.78, blue: 0.25, alpha: 1), #selector(zoomWindow)),
+    ]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for (i, kind) in kinds.enumerated() {
+            let button = NSButton(frame: NSRect(x: CGFloat(i) * 20, y: 0, width: 12, height: 12))
+            button.title = ""
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.backgroundColor = kind.0.cgColor
+            button.layer?.cornerRadius = 6
+            button.target = self
+            button.action = kind.1
+            addSubview(button)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func closeWindow() { window?.performClose(nil) }
+    @objc private func minimizeWindow() { window?.performMiniaturize(nil) }
+    @objc private func zoomWindow() { window?.performZoom(nil) }
 }
