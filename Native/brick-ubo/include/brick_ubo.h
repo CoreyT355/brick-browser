@@ -92,6 +92,16 @@ class Engine {
     return out;
   }
 
+  /// The URL with `$removeparam` parameters stripped ("" when no filter changes it).
+  std::string MatchRemoveParam(const std::string &url, const std::string &origin, const char *type) {
+    std::lock_guard<std::mutex> lock(mu_);
+    JSValueRef args[] = {Str(url), Str(origin), Str(type)};
+    JSValueRef r = Call("matchRemoveParam", 3, args);
+    std::string out;
+    if (r && JSValueIsString(ctx_, r)) StringResult(r, &out);
+    return out;
+  }
+
   /// The script to evaluate in a page's main world at document start. False when none applies.
   bool PageScript(const std::string &url, const std::string &top, std::string *out) {
     std::lock_guard<std::mutex> lock(mu_);

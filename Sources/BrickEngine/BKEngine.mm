@@ -137,6 +137,22 @@ static bool BKShouldBlock(const std::string &url, const std::string &firstParty,
   return block;
 }
 
+/// Called on CEF's IO thread for every request that is not blocked: the URL with uBlock's `$removeparam`
+/// parameters stripped, or "" when nothing changes. Honors the same global and per-site switches as blocking.
+static std::string BKRemoveParams(const std::string &url, const std::string &firstParty, cef_resource_type_t type) {
+  if (!gAdblockEnabled.load(std::memory_order_relaxed)) return "";
+  if (!brick::IsWebURL(url) || url.find('?') == std::string::npos) return "";  // cheap pre-check before the JS call
+  std::shared_lock lock(gAdblockLock);
+  if (!gAdblock) return "";
+  const std::string &source = (type == RT_MAIN_FRAME || firstParty.empty()) ? url : firstParty;
+  if (brick::IsWebURL(source) && brick::HostDisabled(gDisabledHosts, brick::SiteHost(source))) return "";
+  std::string rewritten = gAdblock->MatchRemoveParam(url, source, BKAdblockType(type));
+  static const bool debug = getenv("BRICK_ADBLOCK_DEBUG") != nullptr;
+  if (debug && !rewritten.empty())
+    fprintf(stderr, "[brick-adblock] removeparam: %s -> %s\n", url.c_str(), rewritten.c_str());
+  return rewritten;
+}
+
 // What sandboxed renderers need, kept in memory so it can be pushed over IPC.
 static std::string gBundleSource, gSelfie;  // guarded by gAdblockLock
 static std::string gBoostsJSON = "[]";      // guarded by gAdblockLock
@@ -386,7 +402,11 @@ class BKBaseClient : public CefClient,
       if (main) firstParty = main->GetURL().ToString();
     }
     std::string redirect;
-    if (!BKShouldBlock(url, firstParty, request->GetResourceType(), &redirect)) return RV_CONTINUE;
+    if (!BKShouldBlock(url, firstParty, request->GetResourceType(), &redirect)) {
+      std::string rewritten = BKRemoveParams(url, firstParty, request->GetResourceType());
+      if (!rewritten.empty()) request->SetURL(rewritten);
+      return RV_CONTINUE;
+    }
     NSString *blocked = BKString(url);
     CefRefPtr<BKBaseClient> self(this);
     dispatch_async(dispatch_get_main_queue(), ^{ self->DidBlock(blocked); });

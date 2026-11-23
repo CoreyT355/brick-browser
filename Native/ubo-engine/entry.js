@@ -147,6 +147,15 @@ globalThis.BrickUBO = {
     const name = directives ? ctx.redirectURL : undefined;
     return typeof name === 'string' ? name : null;
   },
+  // The URL with its `$removeparam` parameters stripped, or null when no filter changes it.
+  matchRemoveParam(url, originURL, type) {
+    const ctx = fctx.fromDetails({ url, originURL, type });
+    if (!snfe.hasQuery(ctx)) return null;
+    ctx.redirectURL = undefined;
+    snfe.filterQuery(ctx);
+    const rewritten = ctx.redirectURL;
+    return typeof rewritten === 'string' && rewritten !== url ? rewritten : null;
+  },
   lastFilter() { return snfe.toLogData(); },
 
   // The script a renderer evaluates in the page's main world at document start

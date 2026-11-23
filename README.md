@@ -74,7 +74,8 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 - **Licenses:** Brick is GPLv3 (`LICENSE`) because it includes uBlock Origin's code. `Resources/Licenses/` (third-party notices and the GPLv3 text) is copied into `Brick.app/Contents/Resources/Licenses` along with CEF's `CREDITS.html`. This also means Brick is distributed outside the Mac App Store (Developer ID + notarization).
 - Debug: run with `BRICK_ADBLOCK_DEBUG=1` to log blocked requests and per-frame page scripts to stderr.
 - **Procedural filters and redirects:** `:has-text()`, `:upward()` and similar run through uBlock's own procedural filterer in the page, and `$redirect` filters are answered with uBlock's stub resources (`Resources/Adblock/ubo-resources.json`).
-- **Not implemented yet:** HTML filtering and response-header filtering and `$removeparam`.
+- **Query-parameter stripping:** `$removeparam` filters remove tracking parameters from requests before they are sent, using uBlock's own logic.
+- **Not implemented yet:** HTML filtering and response-header filtering.
 
 ## Privacy
 
