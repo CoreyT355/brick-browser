@@ -65,6 +65,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion;
 /// CEF's compile-time version string (CEF_VERSION), e.g. 158.0.3+g8c29be2+chromium-158.0.8127.18.
 + (NSString *)cefVersion;
+/// Remembered permission choices ("Remember until I quit Brick"). Each dictionary has "key" (opaque storage key),
+/// "profilePath", "origin", "phrase" (e.g. "use your camera") and "allow" (NSNumber BOOL).
++ (NSArray<NSDictionary<NSString *, id> *> *)rememberedPermissions;
+/// Removes one remembered choice; unknown keys are ignored.
++ (void)forgetPermissionWithKey:(NSString *)key;
+/// Removes every remembered choice.
++ (void)forgetAllPermissions;
 @end
 
 /// Per-site custom CSS and JavaScript ("boosts"), injected by each renderer when a page's JS context is created.

@@ -704,6 +704,19 @@ static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Pr
 + (void)shutdown { CefShutdown(); }
 + (NSString *)cefVersion { return @(CEF_VERSION); }
 
++ (NSArray<NSDictionary<NSString *, id> *> *)rememberedPermissions {
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSString *key in gPermissionMemory) {
+    NSArray<NSString *> *parts = [key componentsSeparatedByString:@"|"];
+    if (parts.count != 3) continue;
+    [out addObject:@{@"key": key, @"profilePath": parts[0], @"origin": parts[1], @"phrase": parts[2],
+                     @"allow": gPermissionMemory[key]}];
+  }
+  return out;
+}
++ (void)forgetPermissionWithKey:(NSString *)key { [gPermissionMemory removeObjectForKey:key]; }
++ (void)forgetAllPermissions { [gPermissionMemory removeAllObjects]; }
+
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion {
   if (gBrowsers.empty()) {
     completion();

@@ -1,4 +1,5 @@
 import AppKit
+import BrickEngine
 import SwiftUI
 
 /// One Settings window. Opening it again focuses the existing one.
@@ -28,7 +29,7 @@ final class SettingsWindowController: NSWindowController {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, adblock, appearance, profiles, airTraffic, boosts
+    case general, adblock, appearance, profiles, permissions, airTraffic, boosts
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -36,6 +37,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .adblock: "Ad Blocker"
         case .appearance: "Appearance"
         case .profiles: "Profiles"
+        case .permissions: "Permissions"
         case .airTraffic: "Air Traffic Control"
         case .boosts: "Boosts"
         }
@@ -46,6 +48,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .adblock: "shield.lefthalf.filled"
         case .appearance: "sidebar.right"
         case .profiles: "person.2"
+        case .permissions: "hand.raised"
         case .airTraffic: "airplane"
         case .boosts: "paintbrush.pointed"
         }
@@ -72,6 +75,7 @@ struct SettingsView: View {
                 case .adblock: AdblockSettingsTab(store: store)
                 case .appearance: AppearanceSettingsTab()
                 case .profiles: ProfilesSettingsTab(store: store)
+                case .permissions: PermissionsSettingsTab(store: store)
                 case .airTraffic: AirTrafficSettingsTab(store: store)
                 case .boosts: BoostsSettingsTab(store: store)
                 }
@@ -199,6 +203,44 @@ struct ProfilesSettingsTab: View {
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
         if alert.runModal() == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
+    }
+}
+
+/// Remembered site permissions for this session, with Forget and Forget All.
+struct PermissionsSettingsTab: View {
+    @ObservedObject var store: BrowserStore
+    @State private var rows: [PermissionRow] = []
+
+    var body: some View {
+        Form {
+            if rows.isEmpty {
+                Text("No remembered choices. Brick only remembers a choice when you tick “Remember until I quit Brick” in a permission prompt, and forgets it when Brick quits.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(rows) { row in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(row.site)
+                        Text("\(row.allowed ? "Allowed" : "Blocked"): \(row.what.prefix(1).lowercased() + row.what.dropFirst())"
+                             + (row.profileName == "Default" ? "" : " · \(row.profileName)"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Forget") { BKEngine.forgetPermission(withKey: row.id); reload() }
+                }
+            }
+            Section {
+                Button("Forget All", role: .destructive) { BKEngine.forgetAllPermissions(); reload() }
+                    .disabled(rows.isEmpty)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: reload)
+    }
+
+    private func reload() {
+        let names = Dictionary(uniqueKeysWithValues: store.state.profiles.map { ($0.id, $0.name) })
+        rows = permissionRows(from: BKEngine.rememberedPermissions() as? [[String: Any]] ?? [], profileNames: names)
     }
 }
 

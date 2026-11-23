@@ -58,7 +58,7 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 ## Browser behavior
 
 - **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens a real popup window so `window.opener` works (OAuth / "Sign in with …").
-- **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (there is no settings UI to undo a stored choice yet). Screen sharing is refused.
+- **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (Settings > Permissions lists and forgets them). Screen sharing is refused.
 - **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (2)`), and the Dock's Downloads stack bounces.
 - **JavaScript dialogs:** `alert`, `confirm`, `prompt` and "leave this page?" use native sheets.
 - **Dev keychain:** debug builds set `BrickMockKeychain` so Chromium keeps its cookie key in memory. Without it macOS asks for "Chromium Safe Storage" access after every rebuild (new ad-hoc signature) and the network process blocks until you click Allow. Release builds use the real keychain.
@@ -157,5 +157,4 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 ## Known gaps / next steps
 
 - **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
-- **Stored permission choices** can't be reviewed or reset yet (see Permissions above).
 - **Chrome extensions:** not supported; CEF's Alloy runtime, which Brick needs for embedded views, cannot load them (see docs/extensions-feasibility.md).
