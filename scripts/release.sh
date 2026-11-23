@@ -30,7 +30,10 @@ TS=(--timestamp); [[ $ADHOC -eq 1 ]] && TS=(--timestamp=none)
 SIGN=(codesign --force --options runtime "${TS[@]}" --sign "$IDENTITY")
 
 echo "→ Signing (inside-out, hardened runtime)"
-run "${SIGN[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+CEF="$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+# Nested libraries are not re-signed by signing the framework bundle; sign them first.
+while IFS= read -r LIB; do run "${SIGN[@]}" "$LIB"; done < <(find "$CEF" -type f -name "*.dylib" -not -path "*/Versions/Current/*")
+run "${SIGN[@]}" "$CEF"
 for HELPER in "$APP/Contents/Frameworks/"Brick\ Helper*.app; do
   case "$HELPER" in
     *"(Renderer)"*) E="HelperRenderer" ;;
