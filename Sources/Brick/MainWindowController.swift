@@ -552,6 +552,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gestureMonitor: Any?
     private var scrollX: CGFloat = 0
     private var scrollY: CGFloat = 0
+    private var spaceSwipeFired = false
 
     /// Arc-style gestures. The monitor never swallows events, so page and sidebar scrolling are unaffected.
     private func installGestures() {
@@ -572,25 +573,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard x >= sidebarEdge else { return }
             if event.deltaX > 0 { shownTab?.goForward() } else if event.deltaX < 0 { shownTab?.goBack() }
         case .scrollWheel:
-            // Two-finger horizontal swipe on the sidebar switches Spaces.
-            guard x < sidebarEdge else { return }
-            switch event.phase {
-            case .began:
-                scrollX = 0; scrollY = 0
-            case .changed:
+            // Two-finger horizontal swipe on the sidebar switches Spaces. It fires once, as soon as the
+            // swipe is clearly horizontal and long enough, instead of waiting for the fingers to lift.
+            guard x < sidebarEdge, event.hasPreciseScrollingDeltas else { return }
+            if event.phase == .mayBegin || event.phase == .began {
+                scrollX = 0; scrollY = 0; spaceSwipeFired = false
+            }
+            guard event.phase != [] || event.momentumPhase == [] else { return }  // ignore momentum after lift-off
+            if event.phase == .changed || event.phase == .began {
                 scrollX += event.scrollingDeltaX; scrollY += event.scrollingDeltaY
-            case .ended:
-                if abs(scrollX) > 90, abs(scrollX) > 2 * abs(scrollY) {
+                if !spaceSwipeFired, abs(scrollX) > 40, abs(scrollX) > 1.5 * abs(scrollY) {
+                    spaceSwipeFired = true
                     session.selectAdjacentSpace(scrollX > 0 ? -1 : 1)
                 }
-                scrollX = 0; scrollY = 0
-            default:
-                break
             }
+            if event.phase == .ended || event.phase == .cancelled { scrollX = 0; scrollY = 0; spaceSwipeFired = false }
         default:
             break
         }
     }
+
+    /// A short centered message at the bottom of the page ("Link copied").
+    func showToast(_ message: String) { MessageToast.show(message, in: webCard) }
 
     func toggleSidebar() {
         edgeReveal = EdgeReveal(panelWidth: 250)

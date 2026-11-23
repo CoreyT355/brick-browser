@@ -151,3 +151,33 @@ final class CaptureToast: NSVisualEffectView {
         @objc func fire() { open(); dismiss() }
     }
 }
+
+
+/// A brief, non-interactive message centered at the bottom of the page; fades out after ~1.6 seconds.
+final class MessageToast: NSVisualEffectView {
+    private static weak var current: MessageToast?
+
+    static func show(_ message: String, in host: NSView) {
+        current?.removeFromSuperview()
+        let toast = MessageToast()
+        toast.material = .hudWindow
+        toast.state = .active
+        toast.wantsLayer = true
+        toast.layer?.cornerRadius = 10
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: 16, y: 10)
+        toast.addSubview(label)
+        toast.frame = NSRect(x: 0, y: 0, width: label.frame.maxX + 16, height: label.frame.height + 20)
+        toast.frame.origin = NSPoint(x: (host.bounds.width - toast.frame.width) / 2, y: 24)
+        toast.autoresizingMask = [.minXMargin, .maxXMargin]
+        host.addSubview(toast, positioned: .above, relativeTo: nil)
+        current = toast
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak toast] in
+            guard let toast else { return }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; toast.animator().alphaValue = 0 },
+                                                 completionHandler: { toast.removeFromSuperview() })
+        }
+    }
+}

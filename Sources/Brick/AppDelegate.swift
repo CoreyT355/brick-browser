@@ -205,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("[\(title)](\(url))", forType: .string)
+        main?.showToast("Link copied as Markdown")
     }
     @objc func previousTab(_ sender: Any?) { session?.selectAdjacentTab(-1) }
     /// Chromium's view sees key equivalents before the menu does and can swallow
@@ -234,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let url = store.live[id]?.url ?? store.item(id)?.tabData?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
+        main?.showToast("Link copied")
     }
     @objc func clearHistory(_ sender: Any?) {
         let alert = NSAlert()
