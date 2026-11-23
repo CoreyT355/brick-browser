@@ -25,6 +25,12 @@ if !chromeSpike { AdblockService.configureDirectory() }  // before start: render
 let cachePath = chromeSpike
     ? (spikeEnv["BRICK_CHROME_CACHE"] ?? NSTemporaryDirectory() + "brick-chrome-spike")
     : BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
+if chromeSpike {
+    // The spike compiles its own one-line filter list into a throwaway directory.
+    let adblockDir = cachePath + "/adblock"
+    try? FileManager.default.createDirectory(atPath: adblockDir, withIntermediateDirectories: true)
+    BKAdblock.directory = adblockDir
+}
 guard BKEngine.start(withCachePath: cachePath) else {
     // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):
     // that is a normal second launch, not a crash.

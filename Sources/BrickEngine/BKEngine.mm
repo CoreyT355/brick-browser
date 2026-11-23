@@ -153,6 +153,18 @@ static std::string BKRemoveParams(const std::string &url, const std::string &fir
   return rewritten;
 }
 
+/// Spike only (BRICK_CHROME_SPIKE): the ad blocker's decision for a request, from the same engine Brick's tabs use.
+extern "C" BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, NSString *resourceType) {
+  if (!getenv("BRICK_CHROME_SPIKE")) return NO;
+  cef_resource_type_t type = RT_XHR;  // maps to "xmlhttprequest"; replaced below for the known names
+  if ([resourceType isEqualToString:@"script"]) type = RT_SCRIPT;
+  else if ([resourceType isEqualToString:@"image"]) type = RT_IMAGE;
+  else if ([resourceType isEqualToString:@"sub_frame"]) type = RT_SUB_FRAME;
+  else if ([resourceType isEqualToString:@"main_frame"]) type = RT_MAIN_FRAME;
+  else type = RT_PREFETCH;  // BKAdblockType maps unlisted types to "other"
+  return BKShouldBlock(url.UTF8String ?: "", firstParty.UTF8String ?: "", type);
+}
+
 // What sandboxed renderers need, kept in memory so it can be pushed over IPC.
 static std::string gBundleSource, gSelfie;  // guarded by gAdblockLock
 static std::string gBoostsJSON = "[]";      // guarded by gAdblockLock

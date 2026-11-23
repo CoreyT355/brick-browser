@@ -54,6 +54,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Spike only (BRICK_CHROME_SPIKE); see docs/chrome-style-feasibility.md.
 FOUNDATION_EXPORT void BKRunChromeSpike(NSString *startURL);
+/// Spike only: the ad blocker's decision for a request ("script", "image", "sub_frame", "main_frame", else "other").
+FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, NSString *resourceType);
 
 @interface BKEngine : NSObject
 /// Loads "Chromium Embedded Framework.framework" from Contents/Frameworks. Call first.

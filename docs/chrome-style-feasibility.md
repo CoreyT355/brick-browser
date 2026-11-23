@@ -130,3 +130,85 @@ real-world extensions) are still unverified and should be proven before committi
    install, check that typing and shortcuts reach the child window, and check full screen and Spaces.
 2. If that holds, plan the migration as handoffs, starting with the engine facade behind the existing
    `BKTab` API.
+
+## Follow-up spike (2026-11-23)
+
+Method: `scripts/spike-extensions.sh V none` (log `build/spike-ext/spike-V.log`). The spike now also runs a
+background service worker, compiles a one-line ad-block list into Brick's own engine, opens a third window on a
+separate request context, and exercises focus, full screen, corner rounding and memory. Items that need a
+person (the toolbar button, a Web Store install, real extensions) are listed under "Still open" below.
+
+**Background service worker: works.** The test extension's service worker wrote its marker to
+`chrome.storage.local`, and the popup page read it back:
+```
+[ext-spike] A extension-popup ok=1 value={"href":"chrome-extension://fniffbjfmdgdopnaggjdcnkcdcageiih/popup.html","title":"api:runtime=object,storage=object,tabs=object,action=object,scripting=object,webRequest=object,declarativeNetRequest=object,sw=1,swStarted=yes"}
+```
+The extensions manager also listed the extension as `ENABLED` with 0 errors:
+```
+[ext-spike] A chrome-extensions ok=1 value={"href":"chrome://extensions/","title":"Extensions","manager":true,"items":[{"name":"Brick Spike Extension (permissions)","state":"ENABLED","errors":0}]}
+```
+
+**Ad blocker inside Chrome style: works.** Brick's own engine (through `BKSpikeShouldBlock`, the same
+`BKShouldBlock` that tabs use) was fed the rule `||example.com/blocked.js^`; the spike's request handler
+cancelled the request:
+```
+[ext-spike] adblock list compiled ok=1
+[ext-spike] A adblock blocked https://example.com/blocked.js
+```
+
+**Profiles: a separate profile works, but extensions do not follow it.** A browser on its own request
+context starts only when its cache directory sits under a `Profiles/` folder, which is the layout Brick already
+uses (`<root>/Profiles/<id>`). Two other directory names under the root made `CreateBrowserView` return null,
+and the cause was not investigated:
+```
+[ext-spike] C context for 'profile-C': created=1
+[ext-spike] C CreateBrowserView failed
+[ext-spike] C context for 'Profile 2': created=1
+[ext-spike] C CreateBrowserView failed
+[ext-spike] C window created with profile dir 'Profiles/spike-c'
+[ext-spike] C profile-probe ok=1 value={"href":"https://example.com/","ext":null}
+```
+`ext: null` in that window means `--load-extension` applies only to the default profile: each Brick profile
+would need its own set of installed extensions, as in Chrome.
+
+**Keyboard focus: the page window steals key and main status from the host.** With the host key, it is also
+main; making the child key makes the child main and the host not main (`hostIsMain=0`), so Brick's own window
+would draw as inactive while the page has focus. A synthesized Cmd+L (via `-[NSApp sendEvent:]`, not a real
+keyboard event, so this is weaker evidence) went to the child window:
+```
+[ext-spike] B focus host key: keyWindow=NSWindow mainWindow=NSWindow hostIsMain=1
+[ext-spike] B focus child key: keyWindow=CefNSWindow mainWindow=CefNSWindow hostIsMain=0 childIsKey=1
+[ext-spike] B keyDown seen: keyCode=37 window=CefNSWindow keyWindow=CefNSWindow
+```
+Fixing the inactive-title-bar look and routing Brick's own shortcuts needs work (for example key-event
+forwarding or overriding `canBecomeMainWindow`, which cannot be done by subclassing `CefNSWindow`).
+
+**Full screen: works.** The child stayed parented, visible and aligned to the page area on entering and leaving
+full screen:
+```
+[ext-spike] B fullscreen entered=1 host={{0, 0}, {1512, 949}} child={{250, 0}, {1262, 949}} parent-ok=1 childVisible=1 aligned=1
+[ext-spike] B fullscreen exited=1 host={{200, 120}, {1100, 672}} child={{450, 120}, {850, 640}} parent-ok=1 childVisible=1 aligned=1
+```
+Child windows in full-screen Spaces and Mission Control were not examined beyond this.
+
+**Rounded corners: the layer property holds, the visual result is unchecked.** A 10 pt radius with
+`masksToBounds` on the child's content view layer survived a navigation (`cornerRadius after navigation=10.0
+masks=1`). Whether CEF's rendered content is actually clipped to it was not inspected by eye.
+
+**Memory: not comparable.** `processes=11 rss=1140 MB` with three Chrome-style browsers open (windows A, B and
+C); the earlier Alloy figure (about 1.12 GB, 5 helper processes) was for one tab, so the two numbers say
+nothing about each other. A fair comparison needs the same page count in each runtime.
+
+### Still open
+
+- **Extension button in Chrome's toolbar and the Extensions menu:** needs someone to look at the window during
+  `BRICK_SPIKE_HOLD=60 scripts/spike-extensions.sh V normal`.
+- **Chrome Web Store install:** needs a human click during `scripts/spike-extensions.sh V webstore`.
+- **Real extensions (Bitwarden, Dark Reader, uBlock Origin Lite):** need unpacked folders passed through
+  `BRICK_SPIKE_EXTENSIONS`; none were provided, so this is **not tested**.
+- Why `profile-C` and `Profile 2` make `CreateBrowserView` fail, and a real (hardware) keyboard check of
+  shortcut routing.
+
+Verdict is unchanged. The new evidence strengthens the case (service workers, the ad blocker and full screen
+all work) and adds three costs to the migration estimate: per-profile extension installs, the host window
+losing main status when the page has focus, and the `Profiles/` directory requirement for profile windows.
