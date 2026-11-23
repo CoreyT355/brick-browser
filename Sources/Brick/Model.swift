@@ -284,6 +284,12 @@ extension String {
 
 enum BrickConfig {
     static var supportDirectory: URL {
+        // BRICK_SUPPORT_DIR: throwaway data for smoke runs and tests; never the user's real data.
+        if let override = ProcessInfo.processInfo.environment["BRICK_SUPPORT_DIR"], !override.isEmpty {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("Brick", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

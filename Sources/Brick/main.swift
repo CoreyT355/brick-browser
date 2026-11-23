@@ -31,6 +31,8 @@ if chromeSpike {
     try? FileManager.default.createDirectory(atPath: adblockDir, withIntermediateDirectories: true)
     BKAdblock.directory = adblockDir
 }
+// Chrome-style page windows (extensions) are opt-in per launch until the migration finishes (handoffs 46-52).
+if !chromeSpike && spikeEnv["BRICK_CHROME_STYLE"] == "1" { BKEngine.usesChromeStyle = true }
 guard BKEngine.start(withCachePath: cachePath) else {
     // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):
     // that is a normal second launch, not a crash.

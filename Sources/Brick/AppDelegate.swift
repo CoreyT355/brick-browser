@@ -39,7 +39,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         pendingURLs.forEach(openExternal)
         pendingURLs = []
+        #if DEBUG
+        SmokeScenario.runIfRequested(delegate: self)
+        #endif
     }
+
+    #if DEBUG
+    /// What the smoke scenarios drive (SmokeScenario.swift).
+    var smokeTarget: (window: NSWindow, session: WindowSession, store: BrowserStore)? {
+        guard let c = main, let window = c.window else { return nil }
+        return (window, c.session, c.store)
+    }
+    #endif
 
     // Links clicked in other apps (once Brick is the default browser).
     func application(_ application: NSApplication, open urls: [URL]) {

@@ -62,6 +62,8 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 + (BOOL)loadFramework;
 /// Initializes CEF. Call after BKApplication.shared exists.
 + (BOOL)startWithCachePath:(NSString *)cachePath;
+/// Chrome-style page windows (extensions) instead of embedded Alloy views. Set before +startWithCachePath:; fixed for the process.
+@property (class, nonatomic) BOOL usesChromeStyle;
 /// Runs the Chromium/AppKit message loop until +quitMessageLoop. Blocks.
 + (void)runMessageLoop;
 + (void)quitMessageLoop;
@@ -124,6 +126,8 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 @property (nonatomic, weak, nullable) id<BKTabDelegate> delegate;
 @property (nonatomic, readonly) BOOL isLoaded;
 @property (nonatomic, readonly, copy) NSString *initialURL;
+/// Chrome style only: the frameless window that shows this tab's page (nil in Alloy style or before activation).
+@property (nonatomic, readonly, nullable) NSWindow *pageWindow;
 
 /// Creates the browser if needed (view must be in a window) and marks it visible.
 - (void)activate;

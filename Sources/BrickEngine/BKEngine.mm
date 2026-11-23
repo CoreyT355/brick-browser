@@ -25,6 +25,12 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_browser_view_delegate.h"
+#include "include/views/cef_window.h"
+#include "include/views/cef_window_delegate.h"
+
+#import "BKPageGeometry.h"
 
 #include "brick_site.h"
 #include "brick_ubo.h"
@@ -253,6 +259,8 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 @interface BKTab ()
 - (void)bk_didCreateBrowser:(CefRefPtr<CefBrowser>)browser;
 - (void)bk_browserDidClose;
+- (void)bk_pageWindowCreated:(CefRefPtr<CefWindow>)window;
+- (void)bk_pageWindowDestroyed;
 @end
 
 @interface BKProfile ()
@@ -689,6 +697,7 @@ class BKClient : public BKBaseClient,
     // Many browsers share one NSWindow, so CEF must NOT send performClose: to
     // it (the default when we return false). Detach the browser's view
     // instead; releasing it lets CEF finish destruction -> OnBeforeClose.
+    if (BKEngine.usesChromeStyle) return false;  // the page window owns the browser view; CEF closes it
     NSView *view = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
     [view removeFromSuperview];
     return true;
@@ -716,6 +725,17 @@ class BKClient : public BKBaseClient,
 }
 
 static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Profiles/<id>
+static BOOL gUsesChromeStyle = NO;
+static BOOL gEngineStarted = NO;
+
++ (BOOL)usesChromeStyle { return gUsesChromeStyle; }
++ (void)setUsesChromeStyle:(BOOL)usesChromeStyle {
+  if (gEngineStarted) {
+    NSLog(@"[engine] usesChromeStyle changed after start; ignored");
+    return;
+  }
+  gUsesChromeStyle = usesChromeStyle;
+}
 
 + (BOOL)startWithCachePath:(NSString *)cachePath {
   gCacheRoot = [cachePath copy];
@@ -728,6 +748,7 @@ static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Pr
   CefString(&settings.locale) = NSLocale.currentLocale.languageCode.UTF8String ?: "en";
 
   CefRefPtr<BKBrowserApp> app = new BKBrowserApp();
+  gEngineStarted = YES;
   return CefInitialize(mainArgs, settings, app, nullptr);
 }
 
@@ -905,6 +926,41 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
   IMPLEMENT_REFCOUNTING(BKDevToolsResults);
 };
 
+#pragma mark - Chrome-style page window
+
+@class BKTab;
+
+/// The Chrome-style browser view's delegate: runtime style, no Chrome toolbar, and the browser hand-over.
+class BKPageBrowserViewDelegate : public CefBrowserViewDelegate {
+ public:
+  explicit BKPageBrowserViewDelegate(BKTab *tab) : tab_(tab) {}
+  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
+  cef_chrome_toolbar_type_t GetChromeToolbarType(CefRefPtr<CefBrowserView>) override { return CEF_CTT_NONE; }
+  void OnBrowserCreated(CefRefPtr<CefBrowserView>, CefRefPtr<CefBrowser> browser) override;
+ private:
+  __weak BKTab *tab_;
+  IMPLEMENT_REFCOUNTING(BKPageBrowserViewDelegate);
+};
+
+/// The frameless top-level window around a tab's browser view.
+class BKPageWindowDelegate : public CefWindowDelegate {
+ public:
+  BKPageWindowDelegate(BKTab *tab, CefRefPtr<CefBrowserView> view) : tab_(tab), view_(view) {}
+  cef_runtime_style_t GetWindowRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
+  bool IsFrameless(CefRefPtr<CefWindow>) override { return true; }
+  CefRect GetInitialBounds(CefRefPtr<CefWindow>) override { return CefRect(0, 0, 800, 600); }
+  bool CanClose(CefRefPtr<CefWindow>) override {
+    CefRefPtr<CefBrowser> browser = view_ ? view_->GetBrowser() : nullptr;
+    return browser ? browser->GetHost()->TryCloseBrowser() : true;
+  }
+  void OnWindowCreated(CefRefPtr<CefWindow> window) override;
+  void OnWindowDestroyed(CefRefPtr<CefWindow> window) override;
+ private:
+  __weak BKTab *tab_;
+  CefRefPtr<CefBrowserView> view_;
+  IMPLEMENT_REFCOUNTING(BKPageWindowDelegate);
+};
+
 #pragma mark - BKTab
 
 @implementation BKTab {
@@ -916,6 +972,17 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
   NSView *_view;
   NSString *_pendingURL;
   BOOL _closing;
+  // Chrome style: the frameless page window that sits exactly over `_view`.
+  CefRefPtr<CefWindow> _cefWindow;
+  NSWindow *_pageWindow;
+  BOOL _active;
+  BOOL _pageCreating;
+  NSMutableArray *_syncTokens;       // NSNotificationCenter observers
+  NSArray<NSView *> *_observedViews;  // the placeholder and its ancestors (frame notifications)
+  CFRunLoopObserverRef _syncObserver;
+  NSRect _loggedFrame;
+  int _loggedVisible;
+  NSInteger _loggedParent;
 }
 
 - (instancetype)initWithURL:(NSString *)url delegate:(id<BKTabDelegate>)delegate {
@@ -940,6 +1007,7 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 
 - (void)dealloc {
   if (_browser && !_closing) _browser->GetHost()->CloseBrowser(true);
+  [self bk_stopPageSync];
 }
 
 - (NSView *)view { return _view; }
@@ -950,8 +1018,11 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
   return (__bridge NSView *)_browser->GetHost()->GetWindowHandle();
 }
 
+- (NSWindow *)pageWindow { return _pageWindow; }
+
 - (void)activate {
   if (_closing) return;
+  if (BKEngine.usesChromeStyle) { [self bk_activateChromeStyle]; return; }
   if (!_browser) {
     if (!_view.window) return;  // must be in a window to create
     NSRect b = _view.bounds;
@@ -972,9 +1043,154 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 }
 
 - (void)deactivate {
+  if (BKEngine.usesChromeStyle) { [self bk_deactivateChromeStyle]; return; }
   if (!_browser) return;
   _browser->GetHost()->SetFocus(false);
   self.browserView.hidden = YES;
+}
+
+#pragma mark Chrome-style page window
+
+- (void)bk_activateChromeStyle {
+  _active = YES;
+  if (!_browser && !_cefWindow && !_pageCreating) {
+    if (!_view.window) return;  // must be in a window to create
+    _pageCreating = YES;
+    CefBrowserSettings browserSettings;
+    _client = new BKClient(self);
+    CefRefPtr<CefBrowserView> browserView = CefBrowserView::CreateBrowserView(
+        _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true), [_profile bk_context],
+        new BKPageBrowserViewDelegate(self));
+    CefWindow::CreateTopLevelWindow(new BKPageWindowDelegate(self, browserView));
+  }
+  [self bk_startPageSync];
+  [self bk_syncPageWindow];
+  if (_browser) _browser->GetHost()->SetFocus(true);
+}
+
+- (void)bk_deactivateChromeStyle {
+  _active = NO;
+  if (_browser) _browser->GetHost()->SetFocus(false);
+  [self bk_syncPageWindow];
+}
+
+/// Called by the window delegate once CEF has created the NSWindow.
+- (void)bk_pageWindowCreated:(CefRefPtr<CefWindow>)window {
+  _cefWindow = window;
+  _pageCreating = NO;
+  NSView *handle = (__bridge NSView *)window->GetWindowHandle();
+  NSWindow *ns = [handle isKindOfClass:NSView.class] ? handle.window : nil;
+  if (!ns) {
+    NSLog(@"[page] CEF window has no NSWindow");
+    return;
+  }
+  _pageWindow = ns;
+  ns.opaque = NO;
+  ns.backgroundColor = NSColor.clearColor;
+  ns.hasShadow = NO;
+  ns.releasedWhenClosed = NO;
+  ns.contentView.wantsLayer = YES;
+  ns.contentView.layer.cornerRadius = 10;  // matches the Alloy browser view's rounding
+  ns.contentView.layer.cornerCurve = kCACornerCurveContinuous;
+  ns.contentView.layer.masksToBounds = YES;
+  [self bk_syncPageWindow];
+}
+
+- (void)bk_pageWindowDestroyed {
+  [self bk_stopPageSync];
+  if (_pageWindow.parentWindow) [_pageWindow.parentWindow removeChildWindow:_pageWindow];
+  _pageWindow = nil;
+  _cefWindow = nullptr;
+}
+
+/// Puts the page window exactly over the placeholder, re-parents it when the placeholder changed windows, and
+/// orders it in or out.
+- (void)bk_syncPageWindow {
+  NSWindow *page = _pageWindow;
+  if (!page) return;
+  NSWindow *host = _view.window;
+  if (!host) {
+    if (page.parentWindow) [page.parentWindow removeChildWindow:page];
+    [page orderOut:nil];
+    [self bk_logPageFrame:_loggedFrame visible:0 parent:0];
+    return;
+  }
+  if (page.parentWindow != host) {
+    if (page.parentWindow) [page.parentWindow removeChildWindow:page];
+    [host addChildWindow:page ordered:NSWindowAbove];
+  }
+  NSRect onScreen = [host convertRectToScreen:[_view convertRect:_view.bounds toView:nil]];
+  CGRect frame = BKPageWindowFrame(NSRectToCGRect(onScreen), host.backingScaleFactor);
+  bool show = BKPageWindowShouldShow(_active, true, _view.hiddenOrHasHiddenAncestor, host.isVisible,
+                                     host.isMiniaturized, frame.size);
+  if (!CGRectIsEmpty(frame) && !NSEqualRects(page.frame, NSRectFromCGRect(frame)))
+    [page setFrame:NSRectFromCGRect(frame) display:NO];
+  if (show) {
+    if (!page.isVisible) [page orderWindow:NSWindowAbove relativeTo:host.windowNumber];
+  } else if (page.isVisible) {
+    [page orderOut:nil];
+  }
+  [self bk_logPageFrame:page.frame visible:show ? 1 : 0 parent:host.windowNumber];
+}
+
+- (void)bk_logPageFrame:(NSRect)frame visible:(int)visible parent:(NSInteger)parent {
+  static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
+  if (!debug) return;
+  if (NSEqualRects(frame, _loggedFrame) && visible == _loggedVisible && parent == _loggedParent) return;
+  _loggedFrame = frame;
+  _loggedVisible = visible;
+  _loggedParent = parent;
+  NSLog(@"[page] tab %d frame=%@ visible=%d parent=%ld", _browser ? _browser->GetIdentifier() : 0,
+        NSStringFromRect(frame), visible, (long)parent);
+}
+
+/// Everything that can move the placeholder on screen triggers a sync: the host window's move, resize,
+/// full-screen and backing changes, the frames of the placeholder and its ancestors, and (as a backstop for
+/// anything else, such as animations) once per run-loop turn.
+- (void)bk_startPageSync {
+  if (_syncTokens) { [self bk_refreshObservedViews]; return; }
+  _syncTokens = [NSMutableArray array];
+  __weak BKTab *weakSelf = self;
+  NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+  void (^sync)(NSNotification *) = ^(NSNotification *note) {
+    BKTab *tab = weakSelf;
+    if (!tab) return;
+    if (note.object == nil || note.object == tab->_view.window || [note.object isKindOfClass:NSView.class])
+      [tab bk_syncPageWindow];
+  };
+  for (NSNotificationName name : @[NSWindowDidResizeNotification, NSWindowDidMoveNotification,
+                                   NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+                                   NSWindowDidChangeBackingPropertiesNotification, NSWindowDidMiniaturizeNotification,
+                                   NSWindowDidDeminiaturizeNotification, NSWindowDidChangeScreenNotification,
+                                   NSWindowDidExposeNotification, NSViewFrameDidChangeNotification])
+    [_syncTokens addObject:[nc addObserverForName:name object:nil queue:nil usingBlock:sync]];
+  [self bk_refreshObservedViews];
+  CFRunLoopObserverContext ctx = {0, (__bridge void *)self, nullptr, nullptr, nullptr};
+  _syncObserver = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 2100000,
+                                          [](CFRunLoopObserverRef, CFRunLoopActivity, void *info) {
+                                            [(__bridge BKTab *)info bk_syncPageWindow];
+                                          },
+                                          &ctx);
+  CFRunLoopAddObserver(CFRunLoopGetMain(), _syncObserver, kCFRunLoopCommonModes);
+}
+
+- (void)bk_refreshObservedViews {
+  NSMutableArray *chain = [NSMutableArray array];
+  for (NSView *v = _view; v; v = v.superview) {
+    v.postsFrameChangedNotifications = YES;
+    [chain addObject:v];
+  }
+  _observedViews = chain;
+}
+
+- (void)bk_stopPageSync {
+  for (id token in _syncTokens) [NSNotificationCenter.defaultCenter removeObserver:token];
+  _syncTokens = nil;
+  if (_syncObserver) {
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), _syncObserver, kCFRunLoopCommonModes);
+    CFRelease(_syncObserver);
+    _syncObserver = nullptr;
+  }
 }
 
 - (void)bk_didCreateBrowser:(CefRefPtr<CefBrowser>)browser {
@@ -996,6 +1212,7 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
     });
   }
   gBrowsers[browser->GetIdentifier()] = browser;
+  if (BKEngine.usesChromeStyle) return;  // the page window, not the placeholder, hosts the browser
   NSView *bv = self.browserView;
   bv.frame = _view.bounds;
   bv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -1008,6 +1225,9 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 - (void)bk_browserDidClose {
   _browser = nullptr;
   _client = nullptr;
+  if (_cefWindow) {
+    [self bk_pageWindowDestroyed];  // idempotent: the window delegate may also report it
+  }
   [self.delegate tabDidClose:self];
 }
 
@@ -1110,6 +1330,8 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 - (void)close {
   if (_closing) return;
   _closing = YES;
+  [self bk_stopPageSync];
+  [_pageWindow orderOut:nil];
   if (_browser) {
     _browser->GetHost()->CloseBrowser(true);
   } else {
@@ -1274,3 +1496,18 @@ static void BKInstallEngine(brick::ubo::Engine *engine, const std::string &bundl
   if (callback) callback->Cancel();
 }
 @end
+
+void BKPageBrowserViewDelegate::OnBrowserCreated(CefRefPtr<CefBrowserView>, CefRefPtr<CefBrowser> browser) {
+  [tab_ bk_didCreateBrowser:browser];
+}
+
+void BKPageWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
+  window->AddChildView(view_);
+  window->Show();
+  [tab_ bk_pageWindowCreated:window];
+}
+
+void BKPageWindowDelegate::OnWindowDestroyed(CefRefPtr<CefWindow>) {
+  [tab_ bk_pageWindowDestroyed];
+  view_ = nullptr;
+}
