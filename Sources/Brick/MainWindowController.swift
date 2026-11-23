@@ -529,7 +529,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
             } else {
                 // The strip above the page (taller when the sidebar is collapsed).
-                let cardTop = root.inset + (34 - root.inset) * (1 - progress)
+                let cardTop = root.inset * progress
                 inBar = fromTop < cardTop && point.x > clearOfControls
             }
         } else {
@@ -539,8 +539,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 inBar = fromTop < root.chromeHeight && point.x > sidebarLeft + 8 + CollapsedChromeBar.height + 4 && point.x < root.bounds.width - 100
             } else {
                 // The strip left of the sidebar and above the page; the collapsed chrome bar sits at its right end.
-                let collapsedBarLeft = root.bounds.width - root.toggleFrame.width - 14
-                inBar = fromTop < 34 && point.x > root.lightsMaxX + 2 && (progress > 0 || point.x < collapsedBarLeft)
+                inBar = progress > 0 && fromTop < 34 && point.x > root.lightsMaxX + 2
             }
         }
         guard inBar else { return false }
@@ -943,10 +942,12 @@ final class RootView: NSView {
         let sidebarCollapsed = p == 0
 
         /// Frames for a given progress, blended between the previous and current side while the side animates.
+        // The page's margin shrinks to nothing as the sidebar collapses: collapsed, it fills the window.
+        let margin = inset * p
         func frames(progress: CGFloat) -> ChromeFrames {
-            let now = chromeFrames(bounds: bounds, side: side, sidebarWidth: sidebarWidth, progress: progress, inset: inset, revealWidth: 6)
+            let now = chromeFrames(bounds: bounds, side: side, sidebarWidth: sidebarWidth, progress: progress, inset: margin, revealWidth: 6)
             guard sideBlend < 1 else { return now }
-            let before = chromeFrames(bounds: bounds, side: previousSide, sidebarWidth: sidebarWidth, progress: progress, inset: inset, revealWidth: 6)
+            let before = chromeFrames(bounds: bounds, side: previousSide, sidebarWidth: sidebarWidth, progress: progress, inset: margin, revealWidth: 6)
             func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
                 let t = sideBlend
                 return CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
@@ -961,13 +962,16 @@ final class RootView: NSView {
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
         if rp > 0 && sidebarCollapsed {
-            let panelFrame = frames(progress: rp).sidebar
+            // A floating rounded panel, inset from the window edges, sliding in over the page.
+            var panelFrame = frames(progress: rp).sidebar.insetBy(dx: 0, dy: 8)
+            panelFrame.origin.x += (side == .left ? 8 : -8) * rp
             sidebar?.frame = panelFrame
             sidebar?.isHidden = false
             sidebar?.alphaValue = Double(rp)
 
             // Panel background: same frame, sits below sidebar in z-order
             panelBackground?.frame = panelFrame
+            updatePanelBackground()
             panelBackground?.isHidden = false
             panelBackground?.alphaValue = Double(rp)
 
@@ -1014,11 +1018,15 @@ final class RootView: NSView {
             }
         }
 
-        // Toggle hidden rule: hide when revealProgress == 1 and sidebarProgress == 0
-        if rp == 1 && p == 0 {
-            sidebarToggle?.isHidden = true
-        } else {
-            sidebarToggle?.isHidden = p == 1 && rp == 0
+        // Collapsed means chrome-free (⌘S or the edge panel bring it back): no floating toggle bar.
+        sidebarToggle?.isHidden = true
+
+        // The traffic lights belong to the sidebar: gone when it is collapsed, back with the edge panel.
+        let lightsAlpha = max(p, rp)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window?.standardWindowButton(kind) else { continue }
+            button.alphaValue = lightsAlpha
+            button.isHidden = lightsAlpha == 0
         }
 
         // After the traffic lights on the left; top right (clear of the sidebar edge) when the sidebar is on the right.
@@ -1035,9 +1043,9 @@ final class RootView: NSView {
         // The page starts below the traffic lights: with the sidebar hidden (they float over the top-left),
         // and always when the sidebar is on the right (the strip above the page is the window's top bar).
         let card = frames(progress: p).card
-        let leftTop = inset + (34 - inset) * (1 - p)
-        let top = side == .right ? 34 : leftTop
-        webCard?.frame = NSRect(x: card.minX, y: top, width: card.width, height: bounds.height - top - inset)
+        let top = side == .right ? 34 * p : margin
+        webCard?.frame = NSRect(x: card.minX, y: top, width: card.width, height: bounds.height - top - margin)
+        webCard?.layer?.cornerRadius = 10 * p
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
@@ -1064,21 +1072,28 @@ final class RootView: NSView {
             sidebar.removeFromSuperview()
             self.addSubview(sidebar, positioned: .above, relativeTo: findBar)
         }
+        // The panel's background sits directly beneath the sidebar content.
+        if let panel = panelBackground, panel.superview === self,
+           (subviews.firstIndex(of: panel) ?? 0) != (subviews.firstIndex(of: sidebar) ?? 0) - 1 {
+            panel.removeFromSuperview()
+            addSubview(panel, positioned: .below, relativeTo: sidebar)
+        }
     }
 
     /// The panel's rounded corners and shadow face the page, whichever side it is on.
     func updatePanelCorners() {
         guard let panel = panelBackground, let gradient = panel.layer?.sublayers?.first as? CAGradientLayer else { return }
         CATransaction.setDisableActions(true)
-        gradient.maskedCorners = side == .left ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        gradient.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         panel.layer?.shadowOffset = CGSize(width: side == .left ? 2 : -2, height: 0)
     }
 
     /// Update the panel background gradient layer from the current theme.
     private func updatePanelBackground() {
-        guard let panel = panelBackground, let layer = panel.layer as? CAGradientLayer, let theme = panelTheme else { return }
+        guard let panel = panelBackground, let layer = panel.layer?.sublayers?.first as? CAGradientLayer, let theme = panelTheme else { return }
 
         CATransaction.setDisableActions(true)
+        layer.frame = panel.bounds
         layer.colors = [
             NSColor(red: theme.top.r, green: theme.top.g, blue: theme.top.b, alpha: 1.0).cgColor,
             NSColor(red: theme.bottom.r, green: theme.bottom.g, blue: theme.bottom.b, alpha: 1.0).cgColor
