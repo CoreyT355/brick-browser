@@ -1,4 +1,4 @@
-// Draws the background of Brick.dmg's window: a soft gradient, an arrow from the app icon to the Applications
+// Draws the background of Brick.dmg's window in the app icon's colors: a violet gradient with a faint brick wall, an arrow from the app icon to the Applications
 // shortcut and "Drag Brick to Applications". Writes 1x and 2x PNGs; dmgbuild combines them into one HiDPI background.
 // Usage: swift scripts/make-dmg-background.swift <output-dir>
 // The layout must match scripts/dmg-settings.py: a 640×400 window, icons centered at (170, 190) and (470, 190).
@@ -21,29 +21,70 @@ func render(scale: CGFloat) -> Data {
     flip.scaleX(by: 1, yBy: -1)
     flip.concat()
 
-    NSGradient(starting: NSColor(calibratedRed: 0.97, green: 0.96, blue: 0.99, alpha: 1),
-               ending: NSColor(calibratedRed: 0.90, green: 0.89, blue: 0.95, alpha: 1))!
-        .draw(in: NSRect(x: 0, y: 0, width: width, height: height), angle: 90)
+    // Brand: the app icon's violet gradient (#8A6CFF → #5B43E6 → #2E2290), kept mid-violet where Finder draws the
+    // icon labels so they read in both appearances (black in Light Mode, white in Dark Mode).
+    func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+    let bounds = NSRect(x: 0, y: 0, width: width, height: height)
+    NSGradient(colors: [rgb(0x9C82FF), rgb(0x7A5FF5), rgb(0x5B43E6), rgb(0x3F2FB8)],
+               atLocations: [0, 0.4, 0.75, 1], colorSpace: .sRGB)!
+        .draw(in: bounds, angle: -32)  // top-left light to bottom-right deep, as in the icon (flipped context)
+    // Soft glow behind the icons.
+    NSGradient(starting: rgb(0xFFFFFF, 0.20), ending: rgb(0xFFFFFF, 0))!
+        .draw(fromCenter: CGPoint(x: width / 2, y: appCenter.y), radius: 0,
+              toCenter: CGPoint(x: width / 2, y: appCenter.y), radius: 330, options: [])
+    // Faint brick-wall texture, as on the icon.
+    rgb(0xFFFFFF, 0.07).setStroke()
+    let course: CGFloat = 44, brick: CGFloat = 110
+    var row = 0
+    var y: CGFloat = 22
+    while y < height {
+        let line = NSBezierPath()
+        line.lineWidth = 2
+        line.move(to: CGPoint(x: 0, y: y)); line.line(to: CGPoint(x: width, y: y))
+        line.stroke()
+        var x: CGFloat = row % 2 == 0 ? 40 : 95
+        while x < width {
+            let joint = NSBezierPath()
+            joint.lineWidth = 2
+            joint.move(to: CGPoint(x: x, y: y)); joint.line(to: CGPoint(x: x, y: min(y + course, height)))
+            joint.stroke()
+            x += brick
+        }
+        y += course; row += 1
+    }
 
-    // Arrow between the icons (icons are 128 pt; leave room around them).
-    let ink = NSColor(calibratedRed: 0.42, green: 0.38, blue: 0.55, alpha: 0.85)
+    // Arrow between the icons (icons are 128 pt; leave room around them), in the brick's orange.
+    let startX = appCenter.x + 82, endX = appsCenter.x - 82, arrowY = appCenter.y
+    NSGraphicsContext.saveGraphicsState()
+    let shadow = NSShadow()
+    shadow.shadowColor = rgb(0x140C4A, 0.35)
+    shadow.shadowBlurRadius = 6
+    shadow.shadowOffset = NSSize(width: 0, height: -2)
+    shadow.set()
+    let ink = rgb(0xF7865F)
     ink.setStroke()
     ink.setFill()
-    let startX = appCenter.x + 82, endX = appsCenter.x - 82, y = appCenter.y
     let shaft = NSBezierPath()
-    shaft.lineWidth = 5
+    shaft.lineWidth = 6
     shaft.lineCapStyle = .round
-    let dash: [CGFloat] = [1, 12]
+    let dash: [CGFloat] = [1, 13]
     shaft.setLineDash(dash, count: 2, phase: 0)
-    shaft.move(to: CGPoint(x: startX, y: y))
-    shaft.line(to: CGPoint(x: endX - 18, y: y))
+    shaft.move(to: CGPoint(x: startX, y: arrowY))
+    shaft.line(to: CGPoint(x: endX - 20, y: arrowY))
     shaft.stroke()
     let head = NSBezierPath()
-    head.move(to: CGPoint(x: endX, y: y))
-    head.line(to: CGPoint(x: endX - 22, y: y - 13))
-    head.line(to: CGPoint(x: endX - 22, y: y + 13))
+    head.lineJoinStyle = .round
+    head.lineWidth = 4
+    head.move(to: CGPoint(x: endX, y: arrowY))
+    head.line(to: CGPoint(x: endX - 24, y: arrowY - 15))
+    head.line(to: CGPoint(x: endX - 24, y: arrowY + 15))
     head.close()
     head.fill()
+    head.stroke()
+    NSGraphicsContext.restoreGraphicsState()
 
     // Caption, drawn unflipped so the text isn't upside down.
     NSGraphicsContext.saveGraphicsState()
@@ -53,9 +94,14 @@ func render(scale: CGFloat) -> Data {
     unflip.concat()
     let style = NSMutableParagraphStyle()
     style.alignment = .center
+    let captionShadow = NSShadow()
+    captionShadow.shadowColor = NSColor(srgbRed: 0.08, green: 0.05, blue: 0.29, alpha: 0.45)
+    captionShadow.shadowBlurRadius = 4
+    captionShadow.shadowOffset = NSSize(width: 0, height: -1)
     let caption = NSAttributedString(string: "Drag Brick to Applications to install", attributes: [
-        .font: NSFont.systemFont(ofSize: 17, weight: .medium),
-        .foregroundColor: NSColor(calibratedRed: 0.30, green: 0.27, blue: 0.40, alpha: 1),
+        .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+        .foregroundColor: NSColor.white,
+        .shadow: captionShadow,
         .paragraphStyle: style,
     ])
     caption.draw(in: NSRect(x: 0, y: 58, width: width, height: 26))  // bottom-left origin: 58 pt above the bottom
