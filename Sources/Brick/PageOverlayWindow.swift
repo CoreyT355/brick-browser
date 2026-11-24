@@ -62,6 +62,14 @@ final class PageOverlayWindow: NSWindow {
         }
         tokens.append(center.addObserver(forName: .BKTabPageWindowDidAttach,
                                          object: host, queue: nil) { [weak self] _ in self?.raiseAbovePages() })
+        // A page window that becomes key or main is ordered to the front by Chromium: get back above it once that's done.
+        let pageRaised: (Notification) -> Void = { [weak self] note in
+            guard let self, let window = note.object as? NSWindow, window !== self, window.parent === self.host else { return }
+            DispatchQueue.main.async { self.raiseAbovePages() }
+        }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: nil, using: pageRaised))
+        }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.updateMouseState() }
         RunLoop.main.add(timer, forMode: .common)
         mouseTimer = timer
@@ -99,17 +107,11 @@ final class PageOverlayWindow: NSWindow {
         }
     }
 
-    /// Puts this window back above every other child (the page windows) of the host.
+    /// Puts this window back above every other child (the page windows) of the host. Unconditional: Chromium brings
+    /// a page window to the front when its page takes focus, and NSApp.orderedWindows can still report the old order.
     func raiseAbovePages() {
         guard let host, isVisible else { return syncToHost() }
-        let ordered = NSApp.orderedWindows  // front to back
-        guard let mine = ordered.firstIndex(of: self) else { return }
-        let siblings = (host.childWindows ?? []).filter { $0 !== self }
-        let covered = siblings.contains { sibling in
-            guard let index = ordered.firstIndex(of: sibling) else { return false }
-            return index < mine
-        }
-        guard covered else { return }
+        // Child windows are stacked by AppKit in the order they were attached; re-attaching puts this one on top.
         host.removeChildWindow(self)
         host.addChildWindow(self, ordered: .above)
     }

@@ -376,6 +376,7 @@ enum SmokeScenario {
             let startedCollapsed = !controller.smokeSidebarVisible
             log("started collapsed=\(startedCollapsed ? 1 : 0)")
             if !startedCollapsed { controller.smokeToggleSidebar() }
+            controller.smokeFocusPage()  // Chromium orders a focused page window to the front
             after(1.0) {
                 controller.smokeCollapsedReport().forEach { log($0) }
                 controller.smokeEdgeHover(x: 3)

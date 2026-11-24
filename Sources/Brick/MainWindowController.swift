@@ -619,7 +619,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let progress = root.sidebarProgress
         let sidebarEdge = root.sidebarWidth * progress
         let inBar: Bool
-        if root.side == .left {
+        if progress == 0, let card = root.webCard {
+            // Collapsed: the margin around the page (any side) moves the window, as in Arc.
+            inBar = !card.frame.contains(root.convert(point, from: nil)) && root.revealProgress == 0
+        } else if root.side == .left {
             let clearOfControls = root.toggleFrame.maxX + 2  // traffic lights and the toggle
             if point.x < sidebarEdge {
                 // Sidebar toolbar row: between the toggle and back/forward/reload (about 100pt wide).
@@ -797,7 +800,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         // Only on a change: this runs on every poll tick, and each call restarts the reveal animation.
-        if edgeReveal.isRevealed != wasRevealed { root.setRevealVisible(edgeReveal.isRevealed, animated: true) }
+        if edgeReveal.isRevealed != wasRevealed {
+            if edgeReveal.isRevealed { overlayWindow?.raiseAbovePages() }  // the panel is drawn in the overlay
+            root.setRevealVisible(edgeReveal.isRevealed, animated: true)
+        }
     }
 
     private func startRevealPollTimer() {
@@ -1372,10 +1378,14 @@ extension MainWindowController {
     /// Whether the overlay window is above the tab's page window (Alloy has no page window: always true).
     func smokeOverlayAbovePage() -> Bool {
         guard usesOverlay, let overlay = overlayWindow, let page = shownTab?.pageWindow else { return true }
-        let ordered = NSApp.orderedWindows  // front to back
-        guard let o = ordered.firstIndex(of: overlay), let p = ordered.firstIndex(of: page) else { return false }
+        // The window server's order (NSApp.orderedWindows can lag behind Chromium's own reordering).
+        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let ordered = info.compactMap { $0[kCGWindowNumber as String] as? Int }  // front to back
+        guard let o = ordered.firstIndex(of: overlay.windowNumber), let p = ordered.firstIndex(of: page.windowNumber) else { return false }
         return o < p
     }
+
+    func smokeFocusPage() { shownTab?.focusPage() }
 
     /// Collapsed-sidebar diagnostics: who would get the pointer at the left edge and in the strip above the page,
     /// and what the edge-reveal logic makes of the edge.
@@ -1401,8 +1411,7 @@ extension MainWindowController {
         lines.append("strip owner=\(owner(strip)) pageTop owner=\(owner(pageTop))")
         lines.append("overlay frames=\(overlayWindow?.currentInteractiveFrames().map { NSStringFromRect($0) } ?? [])")
         if let sidebar = root.sidebar, let overlay = overlayWindow {
-            let ordered = NSApp.orderedWindows
-            let overlayAbove = (ordered.firstIndex(of: overlay) ?? 99) < (shownTab?.pageWindow.flatMap { ordered.firstIndex(of: $0) } ?? 100)
+            let overlayAbove = smokeOverlayAbovePage()
             lines.append("panel inOverlay=\(sidebar.window === overlay ? 1 : 0) frame=\(NSStringFromRect(sidebar.frame)) hidden=\(sidebar.isHidden ? 1 : 0) alpha=\(sidebar.alphaValue) overlayVisible=\(overlay.isVisible ? 1 : 0) overlayAbovePage=\(overlayAbove ? 1 : 0)")
         }
         return lines
