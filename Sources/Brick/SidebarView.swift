@@ -506,6 +506,9 @@ struct ItemMenu: View {
             switch store.location(of: item.id) {
             case .today: Button("Pin Tab") { store.togglePin(item.id) }
             case .pinned: Button("Unpin Tab") { store.togglePin(item.id) }
+            case .favorites:
+                // Like Arc: the tab leaves the favorites row and carries on as a regular tab in this space.
+                Button("Remove from Favorites") { store.move(item.id, to: .today(session.currentSpace.id), index: 0) }
             default: EmptyView()
             }
             if store.location(of: item.id) != .favorites && !store.isPrivate {
