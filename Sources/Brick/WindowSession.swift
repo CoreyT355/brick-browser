@@ -17,7 +17,9 @@ import BrickEngine
 //  * When an item disappears from the shared model every session that had it selected is repaired.
 
 final class WindowSession: ObservableObject {
-    unowned let store: BrowserStore
+    /// Strong: a private window's store is otherwise owned only by its window controller, and the sidebar's hosting
+    /// views can outlive that controller (deinit then read a freed store). The store holds sessions weakly.
+    let store: BrowserStore
 
     @Published private(set) var selectedSpaceID: UUID
     @Published private(set) var selectedItemBySpace: [UUID: UUID]

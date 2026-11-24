@@ -1142,6 +1142,14 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 - (NSWindow *)pageWindow { return _pageWindow; }
 - (NSString *)chromeToolbarKind { return _toolbarKind ?: @"none"; }
 
+/// The window that should stay main for a page window's host: the host itself, or (when the host is a window that
+/// can't be main, such as the overlay that shows Peek) its nearest ancestor that can.
+static NSWindow *BKMainWindowFor(NSWindow *window) {
+  NSWindow *w = window;
+  while (w && !w.canBecomeMainWindow) w = w.parentWindow;
+  return w;
+}
+
 - (void)focusPage {
   if (!BKEngine.usesChromeStyle) {
     [_view.window makeFirstResponder:self.browserView ?: _view];
@@ -1151,7 +1159,8 @@ class BKPageWindowDelegate : public CefWindowDelegate {
   if (!_pageWindow || !_pageWindow.isVisible) return;
   [_pageWindow makeKeyWindow];
   if (_browser) _browser->GetHost()->SetFocus(true);
-  [_view.window makeMainWindow];  // the page window is only key; Brick's window stays main
+  NSWindow *main = BKMainWindowFor(_view.window);
+  if (main && !main.isMainWindow) [main makeMainWindow];  // the page window is only key; Brick's window stays main
 }
 
 - (void)activate {
@@ -1261,7 +1270,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
     void (^keepMain)(NSNotification *) = ^(NSNotification *note) {
       NSWindow *w = note.object;
       if (![pageWindows containsObject:w]) return;
-      NSWindow *parent = w.parentWindow;
+      NSWindow *parent = BKMainWindowFor(w.parentWindow);
       if (parent && !parent.isMainWindow) [parent makeMainWindow];
     };
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:keepMain];

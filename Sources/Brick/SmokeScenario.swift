@@ -24,6 +24,7 @@ enum SmokeScenario {
             case "cookies-set": cookiesSet(delegate)
             case "cookies-check": cookiesCheck(delegate)
             case "peek": peek(delegate)
+            case "peek-esc": peekEsc(delegate)
             case "little": little(delegate)
             default:
                 log("unknown scenario \(name)")
@@ -281,7 +282,7 @@ enum SmokeScenario {
                         after(1.5) {
                             let created = listing().subtracting(before).filter { $0.contains("ephemeral") }
                             log("private wrote to disk=\(created.isEmpty ? 0 : 1)")
-                            // (Not closed here: closing a private window while quitting trips an unrelated WindowSession.deinit crash.)
+                            window.close()
                             BrowserStore.clearBrowsingData(profileIDs: target.store.state.profiles.map(\.id)) {
                                 cookieProbe(target, space: spaces.default, set: false) { after in
                                     log("after clear default cookie=\(after ? 1 : 0)")
@@ -388,6 +389,32 @@ enum SmokeScenario {
         }
     }
 
+    /// Esc closes Peek even after a click in the peek's page (its page window is key then, in Chrome style).
+    @MainActor private static func peekEsc(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.org/") { source, _ in
+            controller.smokeShowPeek("https://example.com/", from: source)
+            after(4.0) {
+                guard let peekTab = controller.smokePeekTab else { log("no peek"); finish(); return }
+                peekTab.focusPage()
+                after(0.5) {
+                    // Esc as the page window (Chrome style) or the Brick window (Alloy) would receive it once focused;
+                    // sent to that window directly so the check doesn't depend on Brick being the active app.
+                    let receiver = peekTab.pageWindow ?? target.window
+                    let pageKey = BKEngine.usesChromeStyle ? (peekTab.pageWindow != nil ? 1 : 0) : 1
+                    press("\u{1b}", keyCode: 53, to: receiver)
+                    after(0.8) {
+                        log("peek page window=\(pageKey) closed by esc=\(controller.smokePeekTab == nil ? 1 : 0)")
+                        log("done")
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
     /// The Little Window's page moves into a Brick window without reloading.
     @MainActor private static func little(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
@@ -412,8 +439,9 @@ enum SmokeScenario {
     }
 
     /// Sends a key press (down and up) to the key window through the normal event path.
-    @MainActor private static func press(_ chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags = []) {
-        guard let window = NSApp.keyWindow else { log("press \(chars): no key window"); return }
+    @MainActor private static func press(_ chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags = [],
+                                         to receiver: NSWindow? = nil) {
+        guard let window = receiver ?? NSApp.keyWindow else { log("press \(chars): no key window"); return }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: window.windowNumber, context: nil, characters: chars,

@@ -155,7 +155,10 @@ final class PeekController: NSObject, BKTabDelegate {
 
     private func installKeys() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.overlay.window?.isKeyWindow == true else { return event }
+            // Key events go to the key window: the card's window, or (Chrome style, after a click in the page) the
+            // peek's own page window.
+            guard let self, let target = event.window,
+                  target === self.overlay.window || target === self.tab.pageWindow else { return event }
             if event.keyCode == 53 { self.onClose?(); return nil }                                   // esc
             if event.keyCode == 36, event.modifierFlags.contains(.command) { self.onExpand?(); return nil }  // ⌘↩
             return event
