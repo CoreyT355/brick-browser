@@ -11,3 +11,7 @@ third_party/ubo/
 third_party/.download-ubo/
 Native/ubo-engine/node_modules/
 .pi/
+
+# Kept locally, never published: build blueprints and Arc inspection notes
+handoffs/
+docs/arc-teardown.md
