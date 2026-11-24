@@ -401,10 +401,16 @@ enum SmokeScenario {
         guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
             log("no main window"); finish(); return
         }
+        // Each space has a loaded tab, as a real profile does: switching shows (and may focus) another page window.
         openAndWait(target, "https://example.com/") { _, _ in
             if target.store.state.spaces.count < 2 { target.store.addSpace() }
             func index() -> Int { target.store.state.spaces.firstIndex { $0.id == target.session.selectedSpaceID } ?? -1 }
+            target.session.selectSpace(at: 1)
+            after(1.0) {
+            openAndWait(target, "https://example.org/") { _, _ in
+            target.session.selectSpace(at: 0)
             if !controller.smokeSidebarVisible { controller.smokeToggleSidebar() }
+            after(1.5) {
             controller.smokeFocusPage()
             after(1.0) {
                 let start = index()
@@ -432,6 +438,9 @@ enum SmokeScenario {
                 }
             }
         }
+    }
+    }
+    }
     }
 
     /// Sidebar collapsed: window ownership at the edge and above the page, and the edge reveal.

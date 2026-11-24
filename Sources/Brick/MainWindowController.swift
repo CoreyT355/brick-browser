@@ -1,4 +1,5 @@
 import AppKit
+import os
 import BrickEngine
 import Combine
 import SwiftUI
@@ -668,12 +669,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private static let gestureDebug = UserDefaults.standard.bool(forKey: "BrickGestureDebug")
+    private static let gestureLogger = Logger(subsystem: "dev.brick.Brick", category: "gesture")
+    private static func gestureLog(_ line: String) { gestureLogger.notice("[gesture] \(line, privacy: .public)") }
 
     private func handleGesture(_ event: NSEvent) {
         // Chrome style: the event may come from a page window (key while a page has focus) or from the overlay
         // window that holds the revealed sidebar when it is collapsed. Both are child windows of this one.
         if Self.gestureDebug, event.type == .scrollWheel, window == nil || Self.screenLocation(of: event) == nil {
-            NSLog("[gesture] dropped early: window=%d location=%d", window == nil ? 0 : 1, Self.screenLocation(of: event) == nil ? 0 : 1)
+            Self.gestureLog("dropped early: window=\(window == nil ? 0 : 1) location=\(Self.screenLocation(of: event) == nil ? 0 : 1)")
         }
         guard let window, let screenPoint = Self.screenLocation(of: event) else { return }
         let number = event.window?.windowNumber ?? NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
@@ -683,16 +686,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let point = window.convertPoint(fromScreen: screenPoint)
         // Distance from the sidebar's side of the window, so both sides share one comparison.
         let x = CGFloat(edgeDistance(pointerX: Double(point.x), boundsWidth: Double(root.bounds.width), side: root.side))
-        // `defaults write dev.brick.Brick BrickGestureDebug -bool YES`, then `log stream --process Brick`.
+        // `defaults write dev.brick.Brick BrickGestureDebug -bool YES`, then `log stream --predicate 'category == "gesture"'`.
         if Self.gestureDebug, event.type == .scrollWheel {
             let source = event.window.map { w -> String in
                 if w === window { return "main" }
                 if w === overlayWindow { return "overlay" }
                 return BKTab.isPageWindow(w) ? "page(parent=\(w.parent === window ? "main" : (w.parent == nil ? "nil" : "other")))" : String(describing: type(of: w))
             } ?? "nil"
-            NSLog("[gesture] src=%@ owned=%d x=%.0f edge=%.0f visible=%d phase=%lu momentum=%lu precise=%d dx=%.1f dy=%.1f",
-                  source, owner === window ? 1 : 0, Double(x), Double(sidebarEdge), sidebarVisible ? 1 : 0, event.phase.rawValue,
-                  event.momentumPhase.rawValue, event.hasPreciseScrollingDeltas ? 1 : 0, Double(event.scrollingDeltaX), Double(event.scrollingDeltaY))
+            Self.gestureLog("src=\(source) owned=\(owner === window ? 1 : 0) x=\(Int(x)) edge=\(Int(sidebarEdge)) visible=\(sidebarVisible ? 1 : 0) reveal=\(root.revealProgress) phase=\(event.phase.rawValue) momentum=\(event.momentumPhase.rawValue) precise=\(event.hasPreciseScrollingDeltas ? 1 : 0) dx=\(event.scrollingDeltaX) dy=\(event.scrollingDeltaY) key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")")
         }
         guard owner === window else { return }
         switch event.type {
@@ -715,7 +716,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             if let delta = spaceSwipe.handle(phase: phase, deltaX: Double(event.scrollingDeltaX),
                                              deltaY: Double(event.scrollingDeltaY)) {
+                if Self.gestureDebug { Self.gestureLog("fired \(delta) space=\(session.spaceIndex)") }
                 session.selectAdjacentSpace(delta)
+                if Self.gestureDebug {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        Self.gestureLog("after fire space=\(self?.session.spaceIndex ?? -1)")
+                    }
+                }
             }
         default:
             break
