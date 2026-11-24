@@ -428,10 +428,26 @@ enum SmokeScenario {
                             after(1.0) {
                                 let revealed = index()
                                 log("revealed from=\(docked) to=\(revealed)")
-                                controller.smokeEdgeHover(x: nil)
-                                controller.smokeToggleSidebar()  // restore
-                                if docked != start && revealed != docked { log("done") } else { log("space swipe failed") }
-                                finish()
+                                // Dock it from the hover panel (⌘S while it shows), then swipe over the docked sidebar.
+                                controller.smokeToggleSidebar()
+                                after(1.0) {
+                                    controller.smokeEdgeHover(x: nil)
+                                    log("pinned visible=\(controller.smokeSidebarVisible ? 1 : 0)")
+                                    controller.smokeTrackpadSwipe(x: 120, dx: revealed == 0 ? -20 : 20)
+                                    after(1.0) {
+                                        let pinned = index()
+                                        log("pinned from=\(revealed) to=\(pinned)")
+                                        // The page is not the sidebar: a swipe there must not switch spaces.
+                                        controller.smokeTrackpadSwipe(x: 600, dx: pinned == 0 ? -20 : 20)
+                                        after(1.0) {
+                                            let overPage = index()
+                                            log("over page from=\(pinned) to=\(overPage)")
+                                            let ok = docked != start && revealed != docked && pinned != revealed && overPage == pinned
+                                            log(ok ? "done" : "space swipe failed")
+                                            finish()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

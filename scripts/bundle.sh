@@ -32,8 +32,11 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 # and the build time (UTC, ISO 8601).
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [[ "$COMMIT" != unknown ]] && ! git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null; then COMMIT="$COMMIT-dirty"; fi
+# Build number (CFBundleVersion): the number of commits, so every commit gets a higher one, e.g. "Brick 0.1.0 (231)".
+BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Add :BrickCommit string $COMMIT" \
-  -c "Add :BrickBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$APP/Contents/Info.plist"
+  -c "Add :BrickBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
 if [[ "$CONFIG" == "debug" ]]; then
   # No keychain prompt on every rebuild (see BKUseMockKeychain in BKEngine.mm). Not for release builds.
   /usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"

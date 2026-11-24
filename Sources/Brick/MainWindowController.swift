@@ -729,11 +729,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// The event's pointer position in screen coordinates (events posted without a window carry it in the CGEvent).
+    /// The event's pointer position in screen coordinates.
     private static func screenLocation(of event: NSEvent) -> NSPoint? {
-        if let source = event.window { return source.convertPoint(toScreen: event.locationInWindow) }
-        guard let cg = event.cgEvent?.location, let primary = NSScreen.screens.first?.frame.height else { return nil }
-        return NSPoint(x: cg.x, y: primary - cg.y)
+        // The CGEvent's location is in global coordinates (top-left origin of the primary display) for real and
+        // posted events alike; locationInWindow of a posted event is not reliable.
+        if let cg = event.cgEvent?.location, let primary = NSScreen.screens.first?.frame.height {
+            return NSPoint(x: cg.x, y: primary - cg.y)
+        }
+        return event.window.map { $0.convertPoint(toScreen: event.locationInWindow) }
     }
 
     /// A short centered message at the bottom of the page ("Link copied").
@@ -747,6 +750,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         defer { runEdgeRevealUpdate(pointerX: pointerXInWindow()) }  // restarts polling once collapsed
         // If opening from a revealed panel, use pinFromReveal for smooth animation
         if sidebarVisible == false && root.revealProgress > 0 {
+            sidebarVisible = true  // docked from here on: gestures, window drag and the edge poll go by this
             root.pinFromReveal()
             return
         }
