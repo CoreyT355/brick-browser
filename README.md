@@ -203,10 +203,10 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 6. Publish on GitHub: commit and push, then create a release tagged with the version and build, attaching the DMG (GPLv3: the source for each published DMG must stay available, which the tag does):
 
    ```bash
-   gh release create v0.1.0-build.106 build/Brick.dmg --target main --title "Brick 0.1.0 (106)" --notes "What changed"
+   gh release create v0.1.0-build.107 build/Brick.dmg --target "$(git rev-parse b1925a1)" --title "Brick 0.1.0 (107)" --notes "What changed"
    ```
 
-   Use the commit the DMG was built from as `--target` (About and `defaults read build/Brick.app/Contents/Info.plist BrickCommit` show it). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
+   Tag `v<version>-build.<build>` and target the commit the DMG was built from, as a full hash (`defaults read "$PWD/build/Brick.app/Contents/Info.plist" BrickCommit` shows the short one; GitHub rejects short hashes). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
 
 ## Known gaps / next steps
 
