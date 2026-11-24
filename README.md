@@ -160,7 +160,7 @@ Report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## Release
 
-`scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`.
+`scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`. The disk image opens as an installer window (Brick, an arrow, the Applications shortcut): [dmgbuild](https://github.com/dmgbuild/dmgbuild) lays it out from `scripts/dmg-settings.py` over a background drawn by `scripts/make-dmg-background.swift`. The first release installs dmgbuild into `build/dmgbuild-venv` (needs Python 3 and network access once).
 
 One-time setup:
 
