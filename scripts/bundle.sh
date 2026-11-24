@@ -28,6 +28,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 cp "$BIN/Brick" "$APP/Contents/MacOS/Brick"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+# Which build this is, for Brick > About Brick: the commit (with "-dirty" when there were uncommitted changes)
+# and the build time (UTC, ISO 8601).
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [[ "$COMMIT" != unknown ]] && ! git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null; then COMMIT="$COMMIT-dirty"; fi
+/usr/libexec/PlistBuddy -c "Add :BrickCommit string $COMMIT" \
+  -c "Add :BrickBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$APP/Contents/Info.plist"
 if [[ "$CONFIG" == "debug" ]]; then
   # No keychain prompt on every rebuild (see BKUseMockKeychain in BKEngine.mm). Not for release builds.
   /usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"

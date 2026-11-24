@@ -283,6 +283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let info = Bundle.main.infoDictionary
         let versionLine = aboutVersionLine(appVersion: info?["CFBundleShortVersionString"] as? String,
                                            build: info?["CFBundleVersion"] as? String,
+                                           commit: info?["BrickCommit"] as? String,
+                                           buildDate: info?["BrickBuildDate"] as? String,
                                            cefVersion: BKEngine.cefVersion())
         let text = """
         \(versionLine)
