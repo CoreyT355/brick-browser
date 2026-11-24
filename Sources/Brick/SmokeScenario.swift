@@ -21,6 +21,8 @@ enum SmokeScenario {
             case "overlays": overlays(delegate)
             case "split": split(delegate)
             case "extensions": extensions(delegate)
+            case "cookies-set": cookiesSet(delegate)
+            case "cookies-check": cookiesCheck(delegate)
             case "peek": peek(delegate)
             case "little": little(delegate)
             default:
@@ -201,6 +203,95 @@ enum SmokeScenario {
             openAndWait(target, "https://example.com/") { _, tab in
                 log("toolbar=\(tab.chromeToolbarKind)")
                 secondTab()
+            }
+        }
+    }
+
+    typealias Target = (window: NSWindow, session: WindowSession, store: BrowserStore)
+
+    /// The default-profile space and a space on a named profile "smoke-profile" (created on first use, kept in State.json).
+    @MainActor private static func profileSpaces(_ store: BrowserStore) -> (default: Int, named: Int) {
+        if !store.state.profiles.contains(where: { $0.name == "smoke-profile" }) {
+            store.state.profiles.append(Profile(name: "smoke-profile"))
+        }
+        let profileID = store.state.profiles.first { $0.name == "smoke-profile" }!.id
+        let defaultIndex = store.state.spaces.firstIndex { $0.profileID == nil } ?? 0
+        if let named = store.state.spaces.firstIndex(where: { $0.profileID == profileID }) { return (defaultIndex, named) }
+        store.addSpace()
+        let named = store.state.spaces.count - 1
+        store.state.spaces[named].profileID = profileID
+        return (defaultIndex, named)
+    }
+
+    /// Opens example.com in the given space (optionally setting a persistent cookie first) and reports whether
+    /// the page sees the cookie.
+    @MainActor private static func cookieProbe(_ target: Target, space: Int, set: Bool, then: @escaping @MainActor (Bool) -> Void) {
+        target.session.selectSpace(at: space)
+        // selectSpace switches on the next turn; wait for it so the tab opens in that space.
+        after(0.8) { openAndWait(target, "https://example.com/") { id, tab in
+            let read = "document.title = 'c' + (document.cookie.includes('brick=1') ? 1 : 0)"
+            tab.evaluate(withUserGesture: set ? "document.cookie = 'brick=1; max-age=86400; path=/'; " + read : read)
+            after(0.8) {
+                log("probe space=\(space) profile=\(tab.profile.identifier)")
+                then(target.store.live[id]?.title == "c1")
+            }
+        } }
+    }
+
+    /// First half of the cross-style cookie check: sets a persistent cookie in the default and a named profile.
+    @MainActor private static func cookiesSet(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let spaces = profileSpaces(target.store)
+        log("spaces default=\(spaces.default) named=\(spaces.named)")
+        cookieProbe(target, space: spaces.default, set: true) { defaultOK in
+            cookieProbe(target, space: spaces.named, set: true) { namedOK in
+                log("set default=\(defaultOK ? 1 : 0) named=\(namedOK ? 1 : 0)")
+                target.store.saveNow()
+                // Chromium writes cookie databases on a timer (30 s); a quit sooner than that may not have flushed them.
+                BKProfile.flushAllStores {
+                    log("done")
+                    finish()
+                }
+            }
+        }
+    }
+
+    /// Second half, run in the other engine style on the same data: both cookies survived, a private window writes
+    /// nothing under its own profile, and Clear Browsing Data empties the default profile.
+    @MainActor private static func cookiesCheck(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let spaces = profileSpaces(target.store)
+        let chromium = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true)
+        func listing() -> Set<String> {
+            var paths = Set<String>()
+            if let walker = FileManager.default.enumerator(atPath: chromium.path) { for case let path as String in walker { paths.insert(path) } }
+            return paths
+        }
+        cookieProbe(target, space: spaces.default, set: false) { defaultOK in
+            cookieProbe(target, space: spaces.named, set: false) { namedOK in
+                log("default cookie=\(defaultOK ? 1 : 0) named cookie=\(namedOK ? 1 : 0)")
+                let before = listing()
+                delegate.newPrivateWindow(nil)
+                after(1.0) {
+                    guard let controller = NSApp.windows.compactMap({ $0.windowController as? MainWindowController }).first(where: { $0.store.isPrivate }),
+                          let window = controller.window else { log("no private window"); finish(); return }
+                    let privateTarget: Target = (window, controller.session, controller.store)
+                    openAndWait(privateTarget, "https://example.com/") { id, tab in
+                        tab.evaluate(withUserGesture: "document.cookie = 'brick=1; max-age=86400; path=/'")
+                        after(1.5) {
+                            let created = listing().subtracting(before).filter { $0.contains("ephemeral") }
+                            log("private wrote to disk=\(created.isEmpty ? 0 : 1)")
+                            // (Not closed here: closing a private window while quitting trips an unrelated WindowSession.deinit crash.)
+                            BrowserStore.clearBrowsingData(profileIDs: target.store.state.profiles.map(\.id)) {
+                                cookieProbe(target, space: spaces.default, set: false) { after in
+                                    log("after clear default cookie=\(after ? 1 : 0)")
+                                    log("done")
+                                    finish()
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

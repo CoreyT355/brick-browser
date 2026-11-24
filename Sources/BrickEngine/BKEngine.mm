@@ -959,6 +959,23 @@ static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
   if (!cookies || !cookies->DeleteCookies("", "", new BKCookiesDeleted(afterCookies))) afterCookies();
 }
 
++ (void)flushAllStoresWithCompletion:(void (^)(void))completion {
+  auto pending = std::make_shared<int>(1);
+  void (^leave)(void) = ^{
+    if (--*pending == 0) dispatch_async(dispatch_get_main_queue(), completion ?: ^{});
+  };
+  auto flush = [&](CefRefPtr<CefRequestContext> context) {
+    if (!context) return;
+    CefRefPtr<CefCookieManager> cookies = context->GetCookieManager(nullptr);
+    if (!cookies) return;
+    ++*pending;
+    if (!cookies->FlushStore(new BKBlockCompletion(leave))) --*pending;
+  };
+  flush(CefRequestContext::GetGlobalContext());
+  for (NSString *key in gProfiles) flush([gProfiles[key] bk_context]);
+  leave();
+}
+
 + (void)deleteProfileDataWithIdentifier:(NSString *)identifier {
   NSString *path = [self pathForIdentifier:identifier];
   for (auto &entry : gBrowsers) {

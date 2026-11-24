@@ -105,6 +105,8 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 + (BKProfile *)profileWithIdentifier:(NSString *)identifier;
 /// A new in-memory profile on every call; nothing reaches disk.
 + (BKProfile *)ephemeralProfile;
+/// Writes every profile's cookie store (and the default's) to disk now. Completion runs on the main thread.
++ (void)flushAllStoresWithCompletion:(void (^)(void))completion;
 /// Removes a persistent profile's folder. Ignored (and logged) while a live browser still uses it.
 + (void)deleteProfileDataWithIdentifier:(NSString *)identifier;
 
