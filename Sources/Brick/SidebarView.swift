@@ -201,14 +201,19 @@ struct SidebarView: View {
                 Text(space.icon)
             }
             Text(space.name).font(.headline).foregroundStyle(palette.primary)
-            Spacer()
-            if hoveringHeader && !store.isPrivate {
-                IconButton("folder.badge.plus") { session.newFolder() }
-                    .help("New Folder")
-            }
+            Spacer(minLength: IconButton.size)  // the name never runs under the New Folder button
         }
         .padding(.horizontal, 6)
         .frame(minHeight: 22)
+        // Drawn over the header rather than in its row: the 28 pt button would otherwise make the 22 pt header
+        // taller while the pointer is over it, shifting everything below.
+        .overlay(alignment: .trailing) {
+            if hoveringHeader && !store.isPrivate {
+                IconButton("folder.badge.plus") { session.newFolder() }
+                    .help("New Folder")
+                    .padding(.trailing, 6)  // where it sat inside the padded row before
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
         .onTapGesture(count: 2) { if !store.isPrivate { editingSpaceID = space.id } }
