@@ -62,5 +62,17 @@
 	<string>Websites you visit can ask to use your camera.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you visit can ask to use your microphone.</string>
+	<!-- macOS kills an app that touches these without a description. Chromium reaches Bluetooth during sign-in
+	     (passkeys and security keys, e.g. Google accounts) and for Web Bluetooth. -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Websites you visit can ask to use Bluetooth devices, such as a security key or a phone for passkey sign-in.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Websites you visit can ask to use Bluetooth devices, such as a security key or a phone for passkey sign-in.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Websites you visit can ask for your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you visit can ask for your location.</string>
+	<key>NSWebBrowserPublicKeyCredentialUsageDescription</key>
+	<string>Websites you visit can ask to sign you in with a passkey.</string>
 </dict>
 </plist>
