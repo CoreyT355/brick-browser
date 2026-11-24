@@ -43,6 +43,11 @@ final class BrickSettings: ObservableObject {
         }
     }
 
+    /// The page engine, read once at launch (changing it takes effect after a relaunch).
+    @Published var engine: BrowserEngineChoice {
+        didSet { defaults.set(engine.rawValue, forKey: "settings.engine") }
+    }
+
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -53,6 +58,7 @@ final class BrickSettings: ObservableObject {
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
+        engine = defaults.string(forKey: "settings.engine").flatMap(BrowserEngineChoice.init(rawValue:)) ?? .chromeStyle
         showExtensionsToolbar = defaults.object(forKey: "settings.showExtensionsToolbar") as? Bool ?? true
         BKEngine.showsExtensionsToolbar = showExtensionsToolbar
     }

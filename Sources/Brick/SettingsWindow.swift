@@ -98,6 +98,16 @@ struct SettingsView: View {
             Toggle("Automatic Picture in Picture", isOn: $settings.autoPictureInPicture)
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
                 .font(.caption).foregroundStyle(.secondary)
+            Section("Engine") {
+                Picker("Engine", selection: $settings.engine) {
+                    Text("Chrome style (supports extensions)").tag(BrowserEngineChoice.chromeStyle)
+                    Text("Classic (no extensions)").tag(BrowserEngineChoice.classic)
+                }
+                Text("Takes effect after Brick relaunches.").font(.caption).foregroundStyle(.secondary)
+                if (settings.engine == .chromeStyle) != BKEngine.usesChromeStyle {
+                    Button("Relaunch Now") { Self.relaunch() }
+                }
+            }
             Section("Extensions") {
                 if BKEngine.usesChromeStyle {
                     Toggle("Show extension buttons above pages", isOn: $settings.showExtensionsToolbar)
@@ -116,6 +126,15 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// Starts a fresh copy of the app and quits this one.
+    private static func relaunch() {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
     }
 
     static func label(forHours h: Int) -> String {

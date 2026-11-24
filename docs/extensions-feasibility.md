@@ -1,3 +1,5 @@
+Historical: superseded by the Chrome-style migration (handoffs 46–52).
+
 # Chrome extensions in Brick: feasibility spike
 
 Date: 2026-11-21. Brick on CEF 158 (macOS, Alloy runtime, windowed browsers embedded with `SetAsChild`).

@@ -79,7 +79,7 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 
 ## Extensions
 
-With the Chrome-style engine (opt-in for now: launch with `BRICK_CHROME_STYLE=1`; it becomes the default in the last migration phase), Brick runs Chrome extensions.
+Brick runs Chrome extensions. Pages are hosted in frameless Chrome-style windows laid over Brick's own window (the sidebar, find bar, toasts and Peek are drawn by Brick in a transparent window above them). The classic engine, which embeds pages as plain views, stays available in Settings > General > Engine (takes effect after a relaunch) but cannot load extensions.
 
 - **Installing:** Extensions > Chrome Web Store opens the store in a tab, and Extensions > Manage Extensions… opens `chrome://extensions` (also in the command bar). Load unpacked extensions from there too.
 - **Using them:** extension buttons and the puzzle-piece menu appear in a slim Chrome toolbar strip above each page. Settings > General > Extensions hides the strip for tabs opened afterwards.
@@ -167,4 +167,4 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 ## Known gaps / next steps
 
 - **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
-- **Chrome extensions:** need the Chrome-style engine (opt-in with `BRICK_CHROME_STYLE=1` until it becomes the default); the classic engine cannot load them (see docs/chrome-style-feasibility.md).
+- **Classic engine:** keeps working for now, without extensions. `BRICK_CHROME_STYLE=0` / `=1` in the environment overrides the saved engine choice (used by `scripts/smoke.sh`).

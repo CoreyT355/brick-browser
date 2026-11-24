@@ -164,18 +164,6 @@ static std::string BKRemoveParams(const std::string &url, const std::string &fir
   return rewritten;
 }
 
-/// Spike only (BRICK_CHROME_SPIKE): the ad blocker's decision for a request, from the same engine Brick's tabs use.
-extern "C" BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, NSString *resourceType) {
-  if (!getenv("BRICK_CHROME_SPIKE")) return NO;
-  cef_resource_type_t type = RT_XHR;  // maps to "xmlhttprequest"; replaced below for the known names
-  if ([resourceType isEqualToString:@"script"]) type = RT_SCRIPT;
-  else if ([resourceType isEqualToString:@"image"]) type = RT_IMAGE;
-  else if ([resourceType isEqualToString:@"sub_frame"]) type = RT_SUB_FRAME;
-  else if ([resourceType isEqualToString:@"main_frame"]) type = RT_MAIN_FRAME;
-  else type = RT_PREFETCH;  // BKAdblockType maps unlisted types to "other"
-  return BKShouldBlock(url.UTF8String ?: "", firstParty.UTF8String ?: "", type);
-}
-
 // What sandboxed renderers need, kept in memory so it can be pushed over IPC.
 static std::string gBundleSource, gSelfie;  // guarded by gAdblockLock
 static std::string gBoostsJSON = "[]";      // guarded by gAdblockLock
@@ -245,11 +233,6 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
       for (const char *sw : {"disable-background-networking", "disable-component-update", "disable-domain-reliability",
                              "disable-client-side-phishing-detection", "no-pings", "disable-breakpad", "disable-sync"})
         command_line->AppendSwitch(sw);
-    }
-    // Extensions feasibility spike (docs/extensions-feasibility.md). Off unless BRICK_EXT_SPIKE is set.
-    if (process_type.empty() && getenv("BRICK_EXT_SPIKE")) {
-      const char *path = getenv("BRICK_EXT_PATH");
-      if (path && *path) command_line->AppendSwitchWithValue("load-extension", path);
     }
   }
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
@@ -1190,8 +1173,6 @@ class BKPageWindowDelegate : public CefWindowDelegate {
     CefWindowInfo info;
     info.SetAsChild((__bridge CefWindowHandle)_view,
                     CefRect(0, 0, (int)NSWidth(b), (int)NSHeight(b)));
-    // Extensions spike: approach A asks for Chrome runtime style (documented to be ignored with a parent view).
-    if (getenv("BRICK_EXT_SPIKE") && strcmp(getenv("BRICK_EXT_SPIKE"), "A") == 0) info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
     CefBrowserSettings browserSettings;
     _client = new BKClient(self);
     CefRefPtr<CefBrowser> browser = CefBrowserHost::CreateBrowserSync(
@@ -1395,21 +1376,6 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 - (void)bk_didCreateBrowser:(CefRefPtr<CefBrowser>)browser {
   _browser = browser;
   if (!browser) return;
-  if (getenv("BRICK_EXT_SPIKE")) {
-    NSLog(@"[ext-spike] browser %d runtime style = %d (0 default, 1 chrome, 2 alloy)", browser->GetIdentifier(),
-          (int)browser->GetHost()->GetRuntimeStyle());
-    // Probe the page a few seconds later: did a content script mark it, and what are we looking at?
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      if (!self->_browser) return;
-      CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
-      params->SetString("expression", "JSON.stringify({href: location.href, title: document.title, ext: document.documentElement.dataset.brickExt || null})");
-      params->SetBool("returnByValue", true);
-      [self sendDevTools:"Runtime.evaluate" params:params handler:^(bool ok, CefRefPtr<CefDictionaryValue> result) {
-        CefRefPtr<CefDictionaryValue> value = (ok && result) ? result->GetDictionary("result") : nullptr;
-        NSLog(@"[ext-spike] probe ok=%d value=%@", ok, value ? BKString(value->GetString("value")) : @"(none)");
-      }];
-    });
-  }
   gBrowsers[browser->GetIdentifier()] = browser;
   if (BKEngine.usesChromeStyle) return;  // the page window, not the placeholder, hosts the browser
   NSView *bv = self.browserView;

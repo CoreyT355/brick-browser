@@ -1,3 +1,5 @@
+Historical: superseded by the Chrome-style migration (handoffs 46–52).
+
 # Chrome-style runtime in Brick: feasibility spike
 
 Date: 2026-11-23. Brick on CEF 158 (macOS, Apple Silicon). Follow-up to [extensions-feasibility.md](extensions-feasibility.md).
