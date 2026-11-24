@@ -44,7 +44,7 @@ ENGINE="${2:-chrome}"
 
 if [ "$SCENARIO" = "all" ]; then
   failed=0
-  for s in basic focus overlays split peek peek-esc little extensions collapsed swipe; do
+  for s in basic focus overlays split peek peek-esc little extensions collapsed swipe space-swipe; do
     echo "== $s ($ENGINE)"
     run_scenario "$s" "$ENGINE" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL $s"; cat /tmp/smoke-all.out; }
   done

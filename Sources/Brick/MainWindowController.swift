@@ -668,10 +668,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func handleGesture(_ event: NSEvent) {
-        guard let window, event.window === window, window.isKeyWindow else { return }
-        let sidebarEdge = sidebarVisible ? root.sidebarWidth : 0
+        // Chrome style: the event may come from a page window (key while a page has focus) or from the overlay
+        // window that holds the revealed sidebar when it is collapsed. Both are child windows of this one.
+        guard let window, let screenPoint = Self.screenLocation(of: event) else { return }
+        let number = event.window?.windowNumber ?? NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+        var owner = NSApp.window(withWindowNumber: number)
+        while let w = owner, w !== window { owner = w.parent }
+        guard owner === window else { return }
+        let sidebarEdge = (sidebarVisible || root.revealProgress > 0.5) ? root.sidebarWidth : 0
+        let point = window.convertPoint(fromScreen: screenPoint)
         // Distance from the sidebar's side of the window, so both sides share one comparison.
-        let x = CGFloat(edgeDistance(pointerX: Double(event.locationInWindow.x), boundsWidth: Double(root.bounds.width), side: root.side))
+        let x = CGFloat(edgeDistance(pointerX: Double(point.x), boundsWidth: Double(root.bounds.width), side: root.side))
         switch event.type {
         case .swipe:
             // Swipe between pages (System Settings → Trackpad), over the page: left = forward, right = back.
@@ -697,6 +704,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         default:
             break
         }
+    }
+
+    /// The event's pointer position in screen coordinates (events posted without a window carry it in the CGEvent).
+    private static func screenLocation(of event: NSEvent) -> NSPoint? {
+        if let source = event.window { return source.convertPoint(toScreen: event.locationInWindow) }
+        guard let cg = event.cgEvent?.location, let primary = NSScreen.screens.first?.frame.height else { return nil }
+        return NSPoint(x: cg.x, y: primary - cg.y)
     }
 
     /// A short centered message at the bottom of the page ("Link copied").
@@ -1431,6 +1445,26 @@ extension MainWindowController {
         guard let window, let content = window.contentView else { return }
         smokePointer = x.map { window.convertPoint(toScreen: NSPoint(x: $0, y: content.bounds.height / 2)) }
         runEdgeRevealUpdate(pointerX: pointerXInWindow())
+    }
+
+    /// Posts a two-finger trackpad swipe at window x (dx < 0: fingers moving left, next space) through the app's event
+    /// queue and gesture monitor; the window is whichever is under that point (main, page or overlay).
+    func smokeTrackpadSwipe(x: CGFloat, dx: Int32) {
+        guard let window, let content = window.contentView else { return }
+        let screen = window.convertPoint(toScreen: NSPoint(x: x, y: content.bounds.height / 2))
+        let primary = NSScreen.screens.first?.frame.height ?? 0
+        let cgPoint = CGPoint(x: screen.x, y: primary - screen.y)
+        // phase: 1 began, 2 changed, 4 ended
+        for (i, phase) in [1, 2, 2, 2, 2, 4].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.02) {
+                guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                      wheel1: 0, wheel2: phase == 4 ? 0 : dx, wheel3: 0) else { return }
+                e.location = cgPoint
+                e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+                if let ns = NSEvent(cgEvent: e) { NSApp.postEvent(ns, atStart: false) }
+            }
+        }
     }
 
     func smokeFindVisible() -> Bool { !findHost.isHidden && findHost.window != nil }

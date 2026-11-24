@@ -28,6 +28,7 @@ enum SmokeScenario {
             case "little": little(delegate)
             case "collapsed": collapsed(delegate)
             case "swipe": swipe(delegate)
+            case "space-swipe": spaceSwipe(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -390,6 +391,44 @@ enum SmokeScenario {
                     log("after url=\(url)")
                     if url == "https://example.com/" { log("done") } else { log("swipe did not go back") }
                     finish()
+                }
+            }
+        }
+    }
+
+    /// Two-finger horizontal swipe on the sidebar switches Spaces, docked (with the page focused) and revealed.
+    @MainActor private static func spaceSwipe(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.com/") { _, _ in
+            if target.store.state.spaces.count < 2 { target.store.addSpace() }
+            func index() -> Int { target.store.state.spaces.firstIndex { $0.id == target.session.selectedSpaceID } ?? -1 }
+            if !controller.smokeSidebarVisible { controller.smokeToggleSidebar() }
+            controller.smokeFocusPage()
+            after(1.0) {
+                let start = index()
+                controller.smokeTrackpadSwipe(x: 120, dx: start == 0 ? -20 : 20)
+                after(1.0) {
+                    let docked = index()
+                    log("docked from=\(start) to=\(docked)")
+                    controller.smokeToggleSidebar()  // collapse
+                    controller.smokeFocusPage()
+                    after(1.0) {
+                        controller.smokeEdgeHover(x: 3)
+                        after(0.8) {
+                            controller.smokeEdgeHover(x: 120)  // pointer over the revealed panel keeps it open
+                            controller.smokeTrackpadSwipe(x: 120, dx: docked == 0 ? -20 : 20)
+                            after(1.0) {
+                                let revealed = index()
+                                log("revealed from=\(docked) to=\(revealed)")
+                                controller.smokeEdgeHover(x: nil)
+                                controller.smokeToggleSidebar()  // restore
+                                if docked != start && revealed != docked { log("done") } else { log("space swipe failed") }
+                                finish()
+                            }
+                        }
+                    }
                 }
             }
         }
