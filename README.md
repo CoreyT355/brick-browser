@@ -192,21 +192,31 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
    ```
 
 3. Rebuild and smoke-test: run `scripts/bundle.sh`, then `scripts/smoke.sh all chrome` and `scripts/smoke.sh all alloy`. Also launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
-4. Bump the user-facing version, `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. 0.1.1), when the release deserves one. The build number is automatic: `scripts/bundle.sh` stamps the commit count as `CFBundleVersion`, plus the commit (`-dirty` with uncommitted changes) and build time, all shown in About.
-5. Release a signed, notarized DMG, then verify it:
+4. Bump the user-facing version, `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. 0.1.1), when the release deserves one, and commit it. The build number is automatic: `scripts/bundle.sh` stamps the commit count as `CFBundleVersion`, plus the commit (`-dirty` with uncommitted changes) and build time, all shown in About.
+5. Record what changed: add entries under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) as changes land (Added / Changed / Fixed / Removed / Security, written for people using Brick). At release time, with everything else committed, stamp it and commit the changelog on its own; the build number is the commit count, so the stamp predicts it as the next commit:
+
+   ```bash
+   scripts/changelog-release.sh stamp
+   ```
+
+   ```bash
+   git commit -m "Changelog for build N" CHANGELOG.md
+   ```
+
+6. Release a signed, notarized DMG, then verify it:
 
    ```bash
    BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_PROFILE=brick-notary scripts/release.sh
    spctl -a -vv build/Brick.app
    ```
 
-6. Publish on GitHub: commit and push, then create a release tagged with the version and build, attaching the DMG (GPLv3: the source for each published DMG must stay available, which the tag does):
+7. Publish on GitHub: push, then create a release tagged with the version and build, attaching the DMG, with the build's changelog section as its notes (GPLv3: the source for each published DMG must stay available, which the tag does):
 
    ```bash
-   gh release create v0.1.0-build.107 build/Brick.dmg --target "$(git rev-parse b1925a1)" --title "Brick 0.1.0 (107)" --notes "What changed"
+   B=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" CFBundleVersion); C=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" BrickCommit); V=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" CFBundleShortVersionString); scripts/changelog-release.sh notes "$B" > build/notes.md && gh release create "v$V-build.$B" build/Brick.dmg --target "$(git rev-parse "$C")" --title "Brick $V ($B)" --notes-file build/notes.md
    ```
 
-   Tag `v<version>-build.<build>` and target the commit the DMG was built from, as a full hash (`defaults read "$PWD/build/Brick.app/Contents/Info.plist" BrickCommit` shows the short one; GitHub rejects short hashes). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
+   The tag is `v<version>-build.<build>` on the commit the DMG was built from (GitHub needs its full hash). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
 
 ## Known gaps / next steps
 

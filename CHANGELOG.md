@@ -1,0 +1,49 @@
+# Changelog
+
+What changed in each published build of Brick. Builds are numbered by commit count and released on
+[GitHub](https://github.com/CoreyT355/brick-browser/releases) as `v<version>-build.<build>`; Brick › About Brick
+shows the version, build and commit you're running.
+
+Add entries under **Unreleased** as changes land. At release time, `scripts/changelog-release.sh` turns
+Unreleased into the new build's section, and the GitHub release takes its notes from that section
+(see "Maintaining Brick" in the README).
+
+Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
+
+## Unreleased
+
+## Build 112 — 0.1.0 — 2026-11-24
+
+### Added
+- Right-click menu for a space on empty sidebar space, on the space's name and on its icon in the sidebar footer:
+  New Tab, New Folder, Clear Today, Edit Space…, New Space and Delete Space….
+
+### Changed
+- Delete Space now asks for confirmation before it closes and removes the space's tabs and folders.
+- Installer window in Brick's colors: violet gradient with a faint brick wall, the icons on frosted-glass cards,
+  centered.
+
+### Fixed
+- The New Folder button that appears over a space's name no longer shifts the sidebar down.
+
+## Build 107 — 0.1.0 — 2026-11-24
+
+First published build.
+
+### Added
+- Arc-style browser on CEF (Chrome style): sidebar with Spaces, favorites, pinned tabs and folders, a Today list
+  that auto-archives, command bar, split view, Peek and the little window for links from other apps.
+- Built-in ad blocking with uBlock Origin's engines.
+- Chrome extensions: up to three pinned extensions in the sidebar's address bar, with an Extensions button, and
+  "Add to Brick" on the Chrome Web Store.
+- Two-finger swipe: back / forward over pages; previous / next Space over the sidebar, docked or shown from the
+  edge.
+- Search with DuckDuckGo by default, or Google or a custom engine.
+- About Brick shows the build number and commit; Check for Updates opens the Releases page.
+- Installer window with a drag-to-Applications arrow.
+
+### Fixed
+- Crash when signing in to Google (missing Bluetooth / passkey usage descriptions).
+- Crash when a window closed while a page was being attached to it.
+- Pages counted as hidden behind Brick's own overlay window, which stopped the page swipe.
+- The space swipe on a sidebar docked from the hover panel.
