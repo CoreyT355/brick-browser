@@ -2,6 +2,7 @@
 // All CEF browser-process callbacks used here arrive on the UI thread, which on
 // macOS is the main thread, so we call straight into AppKit/Swift.
 #import "BrickEngine.h"
+#import <QuartzCore/QuartzCore.h>
 
 #include <atomic>
 #include <crt_externs.h>
@@ -283,6 +284,12 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
                              "disable-client-side-phishing-detection", "no-pings", "disable-breakpad", "disable-sync"})
         command_line->AppendSwitch(sw);
     }
+#if DEBUG
+    // Smoke tests: load a local unpacked test extension (debug builds only).
+    const char *testExtension = getenv("BRICK_TEST_EXTENSION");
+    if (process_type.empty() && testExtension && *testExtension)
+      command_line->AppendSwitchWithValue("load-extension", testExtension);
+#endif
   }
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
     if (BKUseMockKeychain()) command_line->AppendSwitch("use-mock-keychain");
@@ -298,6 +305,7 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 - (void)bk_browserDidClose;
 - (void)bk_pageWindowCreated:(CefRefPtr<CefWindow>)window;
 - (void)bk_pageWindowDestroyed;
+- (void)bk_toolbarCreated:(CefRefPtr<CefView>)toolbar;
 @end
 
 @interface BKProfile ()
@@ -976,6 +984,10 @@ class BKContextHandler : public CefRequestContextHandler {
 
 - (NSString *)identifier { return _identifier; }
 - (BOOL)isEphemeral { return _ephemeral; }
+- (NSString *)dataDirectory {
+  if (_ephemeral || !gCacheRoot) return nil;
+  return _isDefault ? [gCacheRoot stringByAppendingPathComponent:@"Default"] : [BKProfile pathForIdentifier:_identifier];
+}
 
 /// Chrome's profile manager only accepts a profile directory that is a direct child of the root cache path
 /// (`Profiles/<id>` is refused and silently falls back to memory), so each profile is `<root>/Profile-<id>`.
@@ -1121,7 +1133,9 @@ class BKPageBrowserViewDelegate : public CefBrowserViewDelegate {
     CefRefPtr<CefBoxLayout> layout = window->SetToBoxLayout(settings);
     window->AddChildViewAt(toolbar, 0);
     layout->SetFlexForView(view, 1);
+    toolbar->SetVisible(false);  // shown (masked, above the card) only while an extension button is used
     window->Layout();
+    [tab_ bk_toolbarCreated:toolbar];
   }
  private:
   __weak BKTab *tab_;
@@ -1151,7 +1165,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 
 #pragma mark - BKTab
 
-static void BKRoundPageWindow(NSWindow *window);
+static void BKRoundPageWindow(NSWindow *window, CGFloat hiddenTop);
 
 @implementation BKTab {
   CefRefPtr<BKDevToolsResults> _results;
@@ -1164,6 +1178,8 @@ static void BKRoundPageWindow(NSWindow *window);
   BOOL _closing;
   // Chrome style: the frameless page window that sits exactly over `_view`.
   CefRefPtr<CefWindow> _cefWindow;
+  CefRefPtr<CefView> _toolbar;  // Chrome's toolbar: collapsed, shown only while an extension button is used
+  NSInteger _toolbarUse;        // invalidates a pending hide when another press comes in
   NSWindow *_pageWindow;
   BOOL _active;
   BOOL _pageCreating;
@@ -1171,6 +1187,7 @@ static void BKRoundPageWindow(NSWindow *window);
   NSArray<NSView *> *_observedViews;  // the placeholder and its ancestors (frame notifications)
   CFRunLoopObserverRef _syncObserver;
   NSString *_toolbarKind;
+  CGFloat _hiddenToolbarHeight;  // Chrome's toolbar sits above the page, outside the card, masked out
   NSRect _loggedFrame;
   int _loggedVisible;
   NSInteger _loggedParent;
@@ -1211,6 +1228,108 @@ static void BKRoundPageWindow(NSWindow *window);
 
 - (NSWindow *)pageWindow { return _pageWindow; }
 - (NSString *)chromeToolbarKind { return _toolbarKind ?: @"none"; }
+- (CGFloat)hiddenToolbarHeight { return _hiddenToolbarHeight; }
+
+- (void)bk_toolbarCreated:(CefRefPtr<CefView>)toolbar {
+  _toolbar = toolbar;
+}
+
+/// Shows or collapses Chrome's toolbar. Shown, it sits above the card (the window grows upward, that strip masked
+/// out), so an extension's popup has its anchor; collapsed, the page window is exactly the card.
+- (void)bk_setToolbarShown:(BOOL)shown {
+  if (!_toolbar || !_cefWindow || _toolbar->IsVisible() == shown) return;
+  _toolbar->SetVisible(shown);
+  _cefWindow->Layout();
+  _hiddenToolbarHeight = shown ? MAX(_toolbar->GetBounds().height, _toolbar->GetPreferredSize().height) : 0;
+  [self bk_syncPageWindow];
+}
+
+#pragma mark Extension buttons (Chrome's hidden toolbar)
+
+static NSString *BKAXRole(id el) { return [el respondsToSelector:@selector(accessibilityRole)] ? [el accessibilityRole] : nil; }
+static NSArray *BKAXChildren(id el) {
+  return [el respondsToSelector:@selector(accessibilityChildren)] ? ([el accessibilityChildren] ?: @[]) : @[];
+}
+
+/// Chrome's toolbar in the page window's accessibility tree.
+static id BKAXFindToolbar(id el, int depth) {
+  if (!el || depth > 12) return nil;
+  if ([BKAXRole(el) isEqualToString:NSAccessibilityToolbarRole]) return el;
+  for (id child in BKAXChildren(el)) {
+    id found = BKAXFindToolbar(child, depth + 1);
+    if (found) return found;
+  }
+  return nil;
+}
+
+/// The pinned extension buttons: the toolbar's extensions container is the last group made only of pop-up buttons,
+/// and its last button is the Extensions (puzzle-piece) menu.
+- (NSArray *)bk_extensionButtons {
+  if (!_pageWindow) return @[];
+  id toolbar = BKAXFindToolbar(_pageWindow.contentView, 0);
+  NSArray *container = nil;
+  for (id child in BKAXChildren(toolbar)) {
+    if (![BKAXRole(child) isEqualToString:NSAccessibilityGroupRole]) continue;
+    NSArray *kids = BKAXChildren(child);
+    if (kids.count == 0) continue;
+    BOOL allPopUps = YES;
+    for (id k in kids) allPopUps = allPopUps && [BKAXRole(k) isEqualToString:NSAccessibilityPopUpButtonRole];
+    if (allPopUps) container = kids;
+  }
+  if (container.count < 2) return @[];
+  return [container subarrayWithRange:NSMakeRange(0, container.count - 1)];
+}
+
+
+- (BOOL)pressToolbarExtensionNamed:(NSString *)name index:(NSInteger)index {
+  if (!_toolbar || !_pageWindow) return NO;
+  NSInteger use = ++_toolbarUse;
+  [self bk_setToolbarShown:YES];
+  [self bk_pressExtensionNamed:name index:index attempt:0 use:use];
+  return YES;
+}
+
+/// The toolbar's accessibility tree fills in shortly after it is shown: retry for up to half a second.
+- (void)bk_pressExtensionNamed:(NSString *)name index:(NSInteger)index attempt:(int)attempt use:(NSInteger)use {
+  if (use != _toolbarUse) return;
+  NSArray *buttons = [self bk_extensionButtons];
+  id button = nil;
+  for (id b in buttons) {
+    NSString *title = [b respondsToSelector:@selector(accessibilityTitle)] ? [b accessibilityTitle] : nil;
+    if (name.length && [title.lowercaseString hasPrefix:name.lowercaseString]) { button = b; break; }
+  }
+  if (!button && index >= 0 && index < (NSInteger)buttons.count) button = buttons[index];
+  if (!button) {
+    __weak BKTab *weakSelf = self;
+    if (attempt < 10) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [weakSelf bk_pressExtensionNamed:name index:index attempt:attempt + 1 use:use];
+      });
+    } else {
+      [self bk_setToolbarShown:NO];
+    }
+    return;
+  }
+  BOOL pressed = [button respondsToSelector:@selector(accessibilityPerformPress)] && [button accessibilityPerformPress];
+  static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
+  if (debug) NSLog(@"[page] extension button \"%@\" pressed=%d (attempt %d)", name, pressed, attempt);
+  [self bk_collapseToolbarWhenIdle:use since:CACurrentMediaTime()];
+}
+
+/// Collapses the toolbar again once no popup (a child window of the page window) is open.
+- (void)bk_collapseToolbarWhenIdle:(NSInteger)use since:(CFTimeInterval)start {
+  if (use != _toolbarUse) return;
+  BOOL popupOpen = NO;
+  for (NSWindow *child in _pageWindow.childWindows) popupOpen = popupOpen || child.isVisible;
+  if (!popupOpen && CACurrentMediaTime() - start > 0.6) {
+    [self bk_setToolbarShown:NO];
+    return;
+  }
+  __weak BKTab *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [weakSelf bk_collapseToolbarWhenIdle:use since:start];
+  });
+}
 
 /// The window that should stay main for a page window's host: the host itself, or (when the host is a window that
 /// can't be main, such as the overlay that shows Peek) its nearest ancestor that can.
@@ -1286,10 +1405,8 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
     cef_chrome_toolbar_type_t toolbar = CEF_CTT_NONE;
     _toolbarKind = @"none";
     if (BKEngine.showsExtensionsToolbar) {
-      const char *kind = getenv("BRICK_CHROME_TOOLBAR");
-      BOOL location = kind && strcmp(kind, "location") == 0;
-      toolbar = location ? CEF_CTT_LOCATION : CEF_CTT_NORMAL;
-      _toolbarKind = location ? @"location" : @"normal";
+      toolbar = CEF_CTT_NORMAL;
+      _toolbarKind = @"normal";
     }
     CefRefPtr<CefBrowserView> browserView = CefBrowserView::CreateBrowserView(
         _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true), [_profile bk_context],
@@ -1323,22 +1440,36 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
   ns.backgroundColor = NSColor.clearColor;
   ns.hasShadow = NO;
   ns.releasedWhenClosed = NO;
-  BKRoundPageWindow(ns);
+  BKRoundPageWindow(ns, _hiddenToolbarHeight);
   [self bk_syncPageWindow];
 }
 
-/// Clips a page window to the web card's rounded corners. Chromium composites into layers it adds (and sometimes
-/// replaces) under the content view, so the clip goes on the window's root view (the frame view) as well, and is
-/// re-applied on every sync.
-static void BKRoundPageWindow(NSWindow *window) {
-  NSView *content = window.contentView;
-  for (NSView *v in @[ content ?: (id)NSNull.null, content.superview ?: (id)NSNull.null ]) {
-    if (![v isKindOfClass:NSView.class]) continue;
-    if (!v.wantsLayer) v.wantsLayer = YES;
-    CALayer *layer = v.layer;
-    if (layer.cornerRadius != 10) layer.cornerRadius = 10;  // the web card's radius (MainWindowController.webCard)
-    if (layer.cornerCurve != kCACornerCurveContinuous) layer.cornerCurve = kCACornerCurveContinuous;
-    if (!layer.masksToBounds) layer.masksToBounds = YES;
+/// Clips a page window to the web card: the part below the hidden toolbar strip (`hiddenTop` points at the top),
+/// with the card's rounded corners. Chromium composites into layers it adds (and sometimes replaces) under the
+/// content view, so the mask goes on the window's root view (the frame view); it is re-applied on every sync.
+static void BKRoundPageWindow(NSWindow *window, CGFloat hiddenTop) {
+  NSView *root = window.contentView.superview ?: window.contentView;
+  if (!root) return;
+  if (!root.wantsLayer) root.wantsLayer = YES;
+  CALayer *layer = root.layer;
+  NSRect visible = NSMakeRect(0, 0, NSWidth(window.frame), MAX(0, NSHeight(window.frame) - hiddenTop));
+  visible = [root convertRect:visible fromView:nil];  // window coordinates (bottom-left origin) -> the root view's
+  // A plain layer as the mask keeps the card's continuous corner curve (a path would give circular corners).
+  CALayer *mask = layer.mask;
+  if (!mask || !NSEqualRects(mask.frame, visible) || layer.masksToBounds) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!mask) {
+      mask = [CALayer layer];
+      mask.backgroundColor = NSColor.blackColor.CGColor;
+      mask.cornerRadius = 10;  // the web card's radius (MainWindowController.webCard)
+      mask.cornerCurve = kCACornerCurveContinuous;
+    }
+    mask.frame = visible;
+    layer.mask = mask;
+    layer.cornerRadius = 0;
+    layer.masksToBounds = NO;
+    [CATransaction commit];
   }
 }
 
@@ -1370,6 +1501,7 @@ static NSHashTable<NSWindow *> *gPageWindows;
   if (_pageWindow.parentWindow) [_pageWindow.parentWindow removeChildWindow:_pageWindow];
   _pageWindow = nil;
   _cefWindow = nullptr;
+  _toolbar = nullptr;
 }
 
 /// Puts the page window exactly over the placeholder, re-parents it when the placeholder changed windows, and
@@ -1394,9 +1526,12 @@ static NSHashTable<NSWindow *> *gPageWindows;
   CGRect frame = BKPageWindowFrame(NSRectToCGRect(onScreen), host.backingScaleFactor);
   bool show = BKPageWindowShouldShow(_active, true, _view.hiddenOrHasHiddenAncestor, host.isVisible,
                                      host.isMiniaturized, frame.size);
+  // Chrome's toolbar (the home of extension buttons) is kept but never seen: the window grows upward by its height
+  // so the toolbar sits above the card, and that strip is masked out. Brick shows the extensions in its own sidebar.
+  if (!CGRectIsEmpty(frame)) frame.size.height += _hiddenToolbarHeight;
   if (!CGRectIsEmpty(frame) && !NSEqualRects(page.frame, NSRectFromCGRect(frame)))
     [page setFrame:NSRectFromCGRect(frame) display:NO];
-  BKRoundPageWindow(page);
+  BKRoundPageWindow(page, _hiddenToolbarHeight);
   if (show) {
     if (!page.isVisible) {
       [page orderWindow:NSWindowAbove relativeTo:host.windowNumber];

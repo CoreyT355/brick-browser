@@ -460,7 +460,8 @@ enum SmokeScenario {
     @MainActor private static func isAligned(_ tab: BKTab) -> Bool {
         guard BKEngine.usesChromeStyle else { return true }
         guard let page = tab.pageWindow, let host = tab.view.window else { return false }
-        let expected = host.convertToScreen(tab.view.convert(tab.view.bounds, to: nil))
+        var expected = host.convertToScreen(tab.view.convert(tab.view.bounds, to: nil))
+        expected.size.height += tab.hiddenToolbarHeight  // Chrome's toolbar sits above the card, masked out
         let actual = page.frame
         return abs(actual.minX - expected.minX) <= 1 && abs(actual.minY - expected.minY) <= 1
             && abs(actual.width - expected.width) <= 1 && abs(actual.height - expected.height) <= 1

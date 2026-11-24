@@ -110,8 +110,8 @@ struct SettingsView: View {
             }
             Section("Extensions") {
                 if BKEngine.usesChromeStyle {
-                    Toggle("Show extension buttons above pages", isOn: $settings.showExtensionsToolbar)
-                    Text("Applies to tabs opened after you change it.")
+                    Toggle("Show extension buttons in the address bar", isOn: $settings.showExtensionsToolbar)
+                    Text("Pinned extensions appear next to the address in the sidebar. Applies to tabs opened after you change it.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Manage Extensions…") { (NSApp.delegate as? AppDelegate)?.manageExtensions(nil) }

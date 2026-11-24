@@ -113,6 +113,9 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// "default", the given identifier, or "ephemeral-<uuid>".
 @property (nonatomic, readonly, copy) NSString *identifier;
 @property (nonatomic, readonly) BOOL isEphemeral;
+/// The profile's Chrome data folder (its Preferences, Extensions, ...): <cache root>/Default for the default profile,
+/// <cache root>/Profile-<identifier> for a named one. Nil for ephemeral profiles.
+@property (nonatomic, readonly, nullable) NSString *dataDirectory;
 
 /// Clears this profile's cookies, HTTP cache and certificate exceptions (CEF has no call for
 /// localStorage / IndexedDB; deleting a persistent profile's folder removes those). Completion runs on the main thread.
@@ -139,6 +142,13 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 @property (nonatomic, readonly, nullable) NSWindow *pageWindow;
 /// Chrome style: whether the window is some tab's page window.
 + (BOOL)isPageWindow:(nullable NSWindow *)window;
+/// Chrome style: the height of Chrome's toolbar while it is shown above the page window's visible area (masked out),
+/// else 0. The page window is that much taller than the placeholder, growing upward.
+@property (nonatomic, readonly) CGFloat hiddenToolbarHeight;
+/// Chrome style: clicks an extension's button in the tab's Chrome toolbar (found by name, else by its position among
+/// the pinned extensions), which runs its action or opens its popup. The toolbar is collapsed the rest of the time;
+/// it is shown above the card, masked out, only until the popup closes. NO when the tab has no toolbar.
+- (BOOL)pressToolbarExtensionNamed:(NSString *)name index:(NSInteger)index;
 /// Chrome style: "none", "normal" or "location", the Chrome toolbar this tab's page was created with.
 @property (nonatomic, readonly, copy) NSString *chromeToolbarKind;
 

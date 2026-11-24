@@ -1,3 +1,4 @@
+import BrickEngine
 import SwiftUI
 
 struct SidebarView: View {
@@ -16,6 +17,7 @@ struct SidebarView: View {
     @State private var editingSpaceID: UUID?
     @State private var renameText = ""
     @State private var hoveringHeader = false
+    @StateObject private var extensions = SidebarExtensions()
 
     enum RenameTarget: Identifiable {
         case item(UUID), space(UUID)
@@ -132,21 +134,32 @@ struct SidebarView: View {
     private var urlPill: some View {
         let url = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
         return HStack(spacing: 6) {
-            Button { openCommandBar(true) } label: {
-                HStack {
-                    Text(url?.displayHost ?? "Search or enter URL")
-                        .lineLimit(1)
-                        .foregroundStyle(url == nil ? palette.secondary : palette.primary)
-                    Spacer()
+            HStack(spacing: 0) {
+                Button { openCommandBar(true) } label: {
+                    HStack {
+                        Text(url?.displayHost ?? "Search or enter URL")
+                            .lineLimit(1)
+                            .foregroundStyle(url == nil ? palette.secondary : palette.primary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 10).frame(height: 30)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10).frame(height: 30)
-                .background(palette.wellFill, in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                // Chrome style: the selected tab's pinned extensions and the Extensions button, as in Arc.
+                if BKEngine.usesChromeStyle && settings.showExtensionsToolbar && !store.isPrivate {
+                    SidebarExtensionButtons(model: extensions) { session.openTab("chrome://extensions") }
+                        .padding(.trailing, 3)
+                } else {
+                    Color.clear.frame(width: 10, height: 1)
+                }
             }
-            .buttonStyle(.plain)
+            .background(palette.wellFill, in: RoundedRectangle(cornerRadius: 8))
             .hoverHighlight()
             ShieldButton(store: store, session: session)
         }
+        .onAppear { extensions.start(session: session) }
+        .onChange(of: session.selectedItemID) { _, _ in extensions.refresh() }
     }
 
     private var favorites: some View {
