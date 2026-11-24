@@ -30,6 +30,6 @@ icon_size = 128
 text_size = 13
 arrange_by = None
 icon_locations = {
-    os.path.basename(app): (170, 190),
-    "Applications": (470, 190),
+    os.path.basename(app): (170, 166),
+    "Applications": (470, 166),
 }
