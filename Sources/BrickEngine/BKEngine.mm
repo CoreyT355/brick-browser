@@ -283,6 +283,14 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
       for (const char *sw : {"disable-background-networking", "disable-component-update", "disable-domain-reliability",
                              "disable-client-side-phishing-detection", "no-pings", "disable-breakpad", "disable-sync"})
         command_line->AppendSwitch(sw);
+      // Chrome style: Brick's transparent overlay window (sidebar reveal, find bar, swipe arrow) sits above every
+      // page window, and Chromium's macOS occlusion tracking counts it as covering the page. The page then reports
+      // visibilityState "hidden", requestAnimationFrame stops, and timers are throttled, which broke the two-finger
+      // back/forward swipe. Brick decides what is visible itself, so turn occlusion tracking off.
+      std::string features = command_line->GetSwitchValue("disable-features").ToString();
+      features += features.empty() ? "MacWebContentsOcclusion" : ",MacWebContentsOcclusion";
+      command_line->AppendSwitchWithValue("disable-features", features);
+      command_line->AppendSwitch("disable-backgrounding-occluded-windows");
     }
 #if DEBUG
     // Smoke tests: load a local unpacked test extension (debug builds only).

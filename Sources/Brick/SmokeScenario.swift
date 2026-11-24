@@ -27,6 +27,7 @@ enum SmokeScenario {
             case "peek-esc": peekEsc(delegate)
             case "little": little(delegate)
             case "collapsed": collapsed(delegate)
+            case "swipe": swipe(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -362,6 +363,33 @@ enum SmokeScenario {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Two-finger swipe back: horizontal wheel events the page can't scroll reach Brick and go back a page.
+    @MainActor private static func swipe(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.com/") { id, tab in
+            target.session.navigateSelected(to: "https://example.org/")
+            after(3.0) {
+                log("before url=\(target.store.live[id]?.url ?? "-") canGoBack=\(target.store.live[id]?.canGoBack == true ? 1 : 0)")
+                // Chrome style: Brick's overlay window sits above the page; if Chromium counts it as covering the
+                // page, requestAnimationFrame stalls and these never reach Brick (reports=0).
+                // Fingers moving right: wheel deltaX negative, which the page reports as positive (back).
+                tab.evaluate(withUserGesture: """
+                    for (let i = 0; i < 12; i++) setTimeout(() => document.body.dispatchEvent(
+                      new WheelEvent('wheel', {deltaX: -40, deltaY: 0, bubbles: true})), i * 20);
+                    """)
+                after(3.0) {
+                    log("overscroll reports=\(controller.smokeOverscrollReports)")
+                    let url = target.store.live[id]?.url ?? "-"
+                    log("after url=\(url)")
+                    if url == "https://example.com/" { log("done") } else { log("swipe did not go back") }
+                    finish()
                 }
             }
         }

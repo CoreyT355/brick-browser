@@ -335,7 +335,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var overscrollTimer: Timer?
     private let swipeIndicator = SwipeIndicator()
 
+    #if DEBUG
+    private(set) var smokeOverscrollReports = 0
+    #endif
+
     private func handleOverscroll(_ tab: BKTab, _ deltaX: Double) {
+        #if DEBUG
+        smokeOverscrollReports += 1
+        #endif
         guard tab === shownTab, let id = session.selectedItemID, let live = store.live[id] else { return }
         let wantsBack = deltaX > 0
         if (wantsBack && !live.canGoBack) || (!wantsBack && !live.canGoForward) { return }
