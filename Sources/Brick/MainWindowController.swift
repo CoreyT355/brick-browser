@@ -466,8 +466,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func focusPane(at event: NSEvent) {
-        guard event.window === window, shownPanes.count > 1, let row = session.selectedRowID else { return }
-        let point = webCard.convert(event.locationInWindow, from: nil)
+        guard let eventWindow = event.window, let window, shownPanes.count > 1, let row = session.selectedRowID else { return }
+        // Chrome style: a click in a page lands in that tab's page window, not in the Brick window.
+        guard eventWindow === window || shownPanes.contains(where: { $0.pageWindow === eventWindow }) else { return }
+        let inWindow = eventWindow === window
+            ? event.locationInWindow
+            : window.convertPoint(fromScreen: eventWindow.convertPoint(toScreen: event.locationInWindow))
+        let point = webCard.convert(inWindow, from: nil)
         guard let index = paneOverlay.paneFrames.firstIndex(where: { $0.contains(point) }),
               store.item(row)?.splitData?.focusedIndex != index else { return }
         session.focusPane(row, index: index)
@@ -1356,5 +1361,34 @@ extension MainWindowController {
     }
 
     func smokeToggleSidebar() { toggleSidebar() }
+
+    var smokePanes: [BKTab] { shownPanes }
+    var smokeFocusedPaneIndex: Int? { session.selectedRowID.flatMap { store.item($0)?.splitData?.focusedIndex } }
+    var smokePeekTab: BKTab? { peek?.tab }
+    var smokePeekTitle: String { peek?.title ?? "" }
+    var smokeOverlayWindow: NSWindow? { overlayWindow }
+
+    /// A left mouse-down in the middle of a pane's page window (Chrome style) or card region (Alloy), sent through the
+    /// normal event path so the pane-focus monitor sees it.
+    func smokeClick(pane index: Int) {
+        guard shownPanes.indices.contains(index), let window else { return }
+        let target: NSWindow
+        let location: NSPoint
+        if let page = shownPanes[index].pageWindow {
+            target = page
+            location = NSPoint(x: page.contentView!.bounds.midX, y: page.contentView!.bounds.midY)
+        } else {
+            target = window
+            let frame = paneOverlay.paneFrames.indices.contains(index) ? paneOverlay.paneFrames[index] : webCard.bounds
+            location = webCard.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+        }
+        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+        NSApp.sendEvent(event)
+    }
+
+    func smokeShowPeek(_ url: String, from source: UUID) { showPeek(url, from: source) }
+    func smokeExpandPeek() { expandPeek() }
 }
 #endif

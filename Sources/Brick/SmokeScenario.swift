@@ -19,6 +19,9 @@ enum SmokeScenario {
             case "basic": basic(delegate)
             case "focus": focus(delegate)
             case "overlays": overlays(delegate)
+            case "split": split(delegate)
+            case "peek": peek(delegate)
+            case "little": little(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -150,6 +153,121 @@ enum SmokeScenario {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Opens a URL in a new tab and calls `then` with its item id and tab once loaded (or after 15 s).
+    @MainActor private static func openAndWait(_ target: (window: NSWindow, session: WindowSession, store: BrowserStore), _ url: String,
+                                               then: @escaping @MainActor (UUID, BKTab) -> Void) {
+        target.session.openTab(url)
+        var waited = 0.0
+        var found: (UUID, BKTab)?
+        poll(every: 0.1, until: {
+            waited += 0.1
+            guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
+            found = (id, t)
+            let live = target.store.live[id]
+            return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
+        }) {
+            guard let found else { log("no tab"); finish(); return }
+            after(1.0) { then(found.0, found.1) }
+        }
+    }
+
+    /// Visible Chrome windows that are not the page window of one of `keep`.
+    @MainActor private static func strayPageWindows(keeping keep: [BKTab]) -> Int {
+        guard BKEngine.usesChromeStyle else { return 0 }
+        let kept = keep.compactMap(\.pageWindow)
+        return NSApp.windows.filter {
+            String(describing: type(of: $0)).contains("CefNSWindow") && $0.isVisible && !kept.contains($0)
+        }.count
+    }
+
+    /// Two panes side by side: each page window on its placeholder, a click focuses a pane, removing the split leaves
+    /// no stray page window.
+    @MainActor private static func split(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.com/") { first, _ in
+            openAndWait(target, "https://example.org/") { second, _ in
+                guard let row = target.store.makeSplit([first, second]) else { log("no split"); finish(); return }
+                target.session.select(row)
+                after(1.5) {
+                    let panes = controller.smokePanes
+                    log("split panes=\(panes.count) aligned=\(panes.allSatisfy { isAligned($0) } ? 1 : 0)")
+                    controller.smokeClick(pane: 1)
+                    after(1.0) {
+                        log("focused pane=\(controller.smokeFocusedPaneIndex ?? -1)")
+                        target.session.separateSplit(row)
+                        after(1.5) {
+                            let remaining = controller.smokePanes
+                            log("split panes=\(remaining.count) aligned=\(remaining.allSatisfy { isAligned($0) } ? 1 : 0) stray page windows=\(strayPageWindows(keeping: remaining))")
+                            log("done")
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Peek keeps its browser when expanded to a tab.
+    @MainActor private static func peek(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.org/") { source, _ in
+            controller.smokeShowPeek("https://example.com/", from: source)
+            after(4.0) {
+                guard let peekTab = controller.smokePeekTab else { log("no peek"); finish(); return }
+                var parent = "main"
+                if let page = peekTab.pageWindow {
+                    parent = page.parent === controller.smokeOverlayWindow ? "overlay" : (page.parent === target.window ? "main" : "other")
+                }
+                log("peek page parent=\(parent) aligned=\(isAligned(peekTab) ? 1 : 0)")
+                peekTab.evaluate(withUserGesture: "document.title = 'h' + history.length")
+                after(0.7) {
+                    let before = controller.smokePeekTitle
+                    controller.smokeExpandPeek()
+                    after(1.5) {
+                        guard let id = target.session.selectedItemID, let tab = target.store.existingTab(for: id) else {
+                            log("expanded: no tab"); finish(); return
+                        }
+                        tab.evaluate(withUserGesture: "document.title = 'h' + history.length")
+                        after(0.7) {
+                            let after = target.store.live[id]?.title ?? ""
+                            let reloaded = tab !== peekTab || before != after
+                            log("expanded aligned=\(isAligned(tab) ? 1 : 0) reloaded=\(reloaded ? 1 : 0)")
+                            log("done")
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Little Window's page moves into a Brick window without reloading.
+    @MainActor private static func little(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        let window = LittleWindowController(url: "https://example.com/", store: target.store)
+        window.present()
+        after(5.0) {
+            let tab = window.smokeTab
+            log("little aligned=\(isAligned(tab) ? 1 : 0)")
+            window.smokePromote()
+            after(2.0) {
+                guard let id = target.session.selectedItemID, let moved = target.store.existingTab(for: id) else {
+                    log("moved: no tab"); finish(); return
+                }
+                log("moved aligned=\(isAligned(moved) ? 1 : 0) reloaded=\(moved === tab ? 0 : 1) stray page windows=\(strayPageWindows(keeping: controller.smokePanes))")
+                window.window?.close()
+                log("done")
+                finish()
             }
         }
     }

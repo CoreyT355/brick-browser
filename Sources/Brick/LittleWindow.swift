@@ -8,6 +8,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, BKTabD
     private let store: BrowserStore
     private let tab: BKTab
     private let model = Model()
+    private var promoted = false
     var onClose: ((LittleWindowController) -> Void)?
 
     final class Model: ObservableObject {
@@ -52,16 +53,27 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, BKTabD
         DispatchQueue.main.async { [tab] in tab.activate() }
     }
 
+    /// The window's own browser moves into the active Brick window's space as a Today tab (no reload).
     private func promote() {
-        store.openTab(model.url)
-        let target = NSApp.windows.first { ($0.windowController as? MainWindowController)?.session === store.activeSession }
+        guard let session = store.activeSession else {
+            store.openTab(model.url)
+            window?.close()
+            return
+        }
+        promoted = true
+        let id = store.adoptTab(tab, title: model.title, url: model.url, profileOf: UUID(), in: session.currentSpace.id)
+        let target = NSApp.windows.first { ($0.windowController as? MainWindowController)?.session === session }
             ?? NSApp.windows.first { $0.windowController is MainWindowController }
         target?.makeKeyAndOrderFront(nil)
+        session.select(id)
         window?.close()
     }
 
     func windowWillClose(_ notification: Notification) {
-        tab.close()
+        if !promoted {
+            tab.pageWindow?.orderOut(nil)  // Chrome style: no page window outlives its host
+            tab.close()
+        }
         onClose?(self)
     }
 
@@ -91,3 +103,10 @@ struct LittleHeader: View {
         .background(.bar)
     }
 }
+
+#if DEBUG
+extension LittleWindowController {
+    var smokeTab: BKTab { tab }
+    func smokePromote() { promote() }
+}
+#endif
