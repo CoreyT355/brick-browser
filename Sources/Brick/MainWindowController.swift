@@ -37,9 +37,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var paneResizeObserver: Any?
     private let findModel = FindBarModel()
     private var findHost: NSHostingView<FindBarView>!
-    private var edgeReveal = EdgeReveal(panelWidth: 250)
+    private var edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
     private var revealHideTimer: Timer?
     private var revealPollTimer: Timer?
+    #if DEBUG
+    /// Smoke tests: where the edge-reveal logic believes the pointer is (screen coordinates).
+    var smokePointer: NSPoint?
+    #endif
     private var mouseDownInside = false
     private var menuTracking = false
     private var sideSubscription: AnyCancellable?
@@ -689,7 +693,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func showToast(_ message: String) { MessageToast.show(message, in: pageHost) }
 
     func toggleSidebar() {
-        edgeReveal = EdgeReveal(panelWidth: 250)
+        edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
         revealPollTimer = nil
@@ -755,6 +759,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// and calls root.setRevealVisible.
     private func runEdgeRevealUpdate(pointerX rawX: Double?) {
         guard let window else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BRICK_REVEAL_DEBUG"] != nil, rawX.map({ $0 < 20 }) ?? true {
+            let n = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+            let w = NSApp.window(withWindowNumber: n)
+            NSLog("[reveal] x=\(rawX.map { String($0) } ?? "nil") mouse=\(NSEvent.mouseLocation) local=\(window.mouseLocationOutsideOfEventStream) front=\(n) \(w.map { String(describing: type(of: $0)) } ?? "foreign") visible=\(sidebarVisible) progress=\(root.sidebarProgress) buttons=\(NSEvent.pressedMouseButtons) revealed=\(edgeReveal.isRevealed)")
+        }
+        #endif
         // The reveal logic works in distance from the sidebar's edge (the left or right edge of the window).
         let pointerX = rawX.map { edgeDistance(pointerX: $0, boundsWidth: Double(root.bounds.width), side: root.side) }
         let now = CACurrentMediaTime()
@@ -815,14 +826,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// The pointer's x in this window's content view, or nil when it is outside the window (or another app's
     /// window is in front of it there).
-    private func pointerXInWindow() -> Double? {
+    private func pointerXInWindow(screenPoint: NSPoint? = nil) -> Double? {
         guard let window, let content = window.contentView else { return nil }
-        let point = window.mouseLocationOutsideOfEventStream
-        guard content.bounds.contains(point) else { return nil }
-        let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        #if DEBUG
+        if screenPoint == nil, let fake = smokePointer { return pointerXInWindow(screenPoint: fake) }
+        #endif
+        let screen = screenPoint ?? NSEvent.mouseLocation
+        let point = screenPoint.map { window.convertPoint(fromScreen: $0) } ?? window.mouseLocationOutsideOfEventStream
+        let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+        guard content.bounds.contains(point) else {
+            // Just outside the window on the sidebar's side, over the desktop: counts as the edge, so moving the
+            // pointer to the window's edge doesn't have to stop inside a few points.
+            let outside = root.side == .left ? -point.x : point.x - content.bounds.width
+            guard outside > 0, outside <= Self.outsideRevealMargin, point.y >= 0, point.y <= content.bounds.height,
+                  isDesktopWindow(number) else { return nil }
+            return root.side == .left ? 0 : Double(content.bounds.width)
+        }
         var front = NSApp.window(withWindowNumber: number)
         while let w = front, w !== window { front = w.parent }  // a page, overlay or Peek window belongs to this one
         return front === window ? Double(point.x) : nil
+    }
+
+    /// How far outside the window (sidebar side) the pointer still reveals the panel when it is over the desktop.
+    static let outsideRevealMargin: CGFloat = 12
+
+    /// Whether a window number is the desktop (wallpaper or icons), which sits below every normal window.
+    private func isDesktopWindow(_ number: Int) -> Bool {
+        if NSApp.window(withWindowNumber: number) != nil { return false }
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first,
+              let layer = info[kCGWindowLayer as String] as? Int else { return false }
+        return layer < 0
     }
 
     private func hasVisibleChildWindow(_ window: NSWindow) -> Bool {
@@ -1342,6 +1375,46 @@ extension MainWindowController {
         let ordered = NSApp.orderedWindows  // front to back
         guard let o = ordered.firstIndex(of: overlay), let p = ordered.firstIndex(of: page) else { return false }
         return o < p
+    }
+
+    /// Collapsed-sidebar diagnostics: who would get the pointer at the left edge and in the strip above the page,
+    /// and what the edge-reveal logic makes of the edge.
+    func smokeCollapsedReport() -> [String] {
+        guard let window else { return ["no window"] }
+        func owner(_ p: NSPoint) -> String {
+            let n = NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: 0)
+            guard let w = NSApp.window(withWindowNumber: n) else { return "none(\(n))" }
+            if w === window { return "main" }
+            if w === overlayWindow { return "overlay(ignores=\(w.ignoresMouseEvents ? 1 : 0))" }
+            if BKTab.isPageWindow(w) { return "page(movable=\(w.isMovable ? 1 : 0) titled=\(w.styleMask.contains(.titled) ? 1 : 0))" }
+            return String(describing: type(of: w))
+        }
+        let content = window.contentView!.bounds
+        func screen(_ x: CGFloat, fromTop: CGFloat) -> NSPoint {
+            window.convertPoint(toScreen: NSPoint(x: x, y: content.height - fromTop))
+        }
+        let edge = screen(3, fromTop: content.height / 2)
+        let strip = screen(content.width / 2, fromTop: 4)
+        let pageTop = screen(content.width / 2, fromTop: 16)
+        var lines = ["collapsed visible=\(sidebarVisible ? 1 : 0) progress=\(root.sidebarProgress) reveal=\(root.revealProgress) poll=\(revealPollTimer != nil ? 1 : 0)"]
+        lines.append("edge owner=\(owner(edge)) x=\(pointerXInWindow(screenPoint: edge).map { String($0) } ?? "nil")")
+        lines.append("strip owner=\(owner(strip)) pageTop owner=\(owner(pageTop))")
+        lines.append("overlay frames=\(overlayWindow?.currentInteractiveFrames().map { NSStringFromRect($0) } ?? [])")
+        if let sidebar = root.sidebar, let overlay = overlayWindow {
+            let ordered = NSApp.orderedWindows
+            let overlayAbove = (ordered.firstIndex(of: overlay) ?? 99) < (shownTab?.pageWindow.flatMap { ordered.firstIndex(of: $0) } ?? 100)
+            lines.append("panel inOverlay=\(sidebar.window === overlay ? 1 : 0) frame=\(NSStringFromRect(sidebar.frame)) hidden=\(sidebar.isHidden ? 1 : 0) alpha=\(sidebar.alphaValue) overlayVisible=\(overlay.isVisible ? 1 : 0) overlayAbovePage=\(overlayAbove ? 1 : 0)")
+        }
+        return lines
+    }
+
+    var smokeSidebarVisible: Bool { sidebarVisible }
+
+    /// Puts the edge-reveal logic's pointer at window x (nil: the real pointer) and runs an update.
+    func smokeEdgeHover(x: CGFloat?) {
+        guard let window, let content = window.contentView else { return }
+        smokePointer = x.map { window.convertPoint(toScreen: NSPoint(x: $0, y: content.bounds.height / 2)) }
+        runEdgeRevealUpdate(pointerX: pointerXInWindow())
     }
 
     func smokeFindVisible() -> Bool { !findHost.isHidden && findHost.window != nil }

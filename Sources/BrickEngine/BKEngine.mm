@@ -1151,6 +1151,12 @@ class BKPageWindowDelegate : public CefWindowDelegate {
   cef_runtime_style_t GetWindowRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
   bool IsFrameless(CefRefPtr<CefWindow>) override { return true; }
   CefRect GetInitialBounds(CefRefPtr<CefWindow>) override { return CefRect(0, 0, 800, 600); }
+  // Brick places page windows; the user moves and resizes Brick's window. A resizable page window also claims a
+  // resize border a few points outside its frame (over the margin above the page), where a drag moved the page
+  // window itself instead of Brick's window.
+  bool CanResize(CefRefPtr<CefWindow>) override { return false; }
+  bool CanMaximize(CefRefPtr<CefWindow>) override { return false; }
+  bool CanMinimize(CefRefPtr<CefWindow>) override { return false; }
   bool CanClose(CefRefPtr<CefWindow>) override {
     CefRefPtr<CefBrowser> browser = view_ ? view_->GetBrowser() : nullptr;
     return browser ? browser->GetHost()->TryCloseBrowser() : true;
@@ -1440,6 +1446,7 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
   ns.backgroundColor = NSColor.clearColor;
   ns.hasShadow = NO;
   ns.releasedWhenClosed = NO;
+  ns.movable = NO;  // a drag in the page's title area must not move the page window away from the card
   BKRoundPageWindow(ns, _hiddenToolbarHeight);
   [self bk_syncPageWindow];
 }

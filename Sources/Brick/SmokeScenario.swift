@@ -26,6 +26,7 @@ enum SmokeScenario {
             case "peek": peek(delegate)
             case "peek-esc": peekEsc(delegate)
             case "little": little(delegate)
+            case "collapsed": collapsed(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -360,6 +361,32 @@ enum SmokeScenario {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sidebar collapsed: window ownership at the edge and above the page, and the edge reveal.
+    @MainActor private static func collapsed(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.com/") { _, _ in
+            let startedCollapsed = !controller.smokeSidebarVisible
+            log("started collapsed=\(startedCollapsed ? 1 : 0)")
+            if !startedCollapsed { controller.smokeToggleSidebar() }
+            after(1.0) {
+                controller.smokeCollapsedReport().forEach { log($0) }
+                controller.smokeEdgeHover(x: 3)
+                after(0.8) {
+                    controller.smokeCollapsedReport().forEach { log("at edge: " + $0) }
+                    controller.smokeEdgeHover(x: 700)
+                    after(1.0) {
+                        controller.smokeCollapsedReport().prefix(1).forEach { log("away: " + $0) }
+                        controller.smokeEdgeHover(x: nil)
+                        log("done")
+                        finish()
                     }
                 }
             }
