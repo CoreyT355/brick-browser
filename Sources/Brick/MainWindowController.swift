@@ -73,6 +73,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installGestures()
         installWindowDrag()
         installEdgeReveal()
+        runEdgeRevealUpdate(pointerX: nil)  // starts the edge poll when the window opens with the sidebar collapsed
         root.panelTheme = session.currentSpace.theme
         session.onShowTabs = { [weak self] tabs, focused in self?.show(tabs, focused: focused) }
         paneOverlay.frame = webCard.bounds
@@ -685,6 +686,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         edgeReveal = EdgeReveal(panelWidth: 250)
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
+        revealPollTimer = nil
+        defer { runEdgeRevealUpdate(pointerX: pointerXInWindow()) }  // restarts polling once collapsed
         // If opening from a revealed panel, use pinFromReveal for smooth animation
         if sidebarVisible == false && root.revealProgress > 0 {
             root.pinFromReveal()
@@ -703,20 +706,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func installEdgeReveal() {
         // mouseMoved: feed runEdgeRevealUpdate
+        // Events can arrive in a page or overlay window (the page window is key while a page has focus), so the
+        // pointer is always read in this window's coordinates rather than from event.locationInWindow.
         dragMonitorEdge = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            self?.runEdgeRevealUpdate(pointerX: Double(event.locationInWindow.x))
+            self?.runEdgeRevealUpdate(pointerX: self?.pointerXInWindow())
             return event
         }
         // leftMouseDragged: feed runEdgeRevealUpdate for drag-out suppression
         dragMonitorEdge2 = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
-            self?.runEdgeRevealUpdate(pointerX: Double(event.locationInWindow.x))
+            self?.runEdgeRevealUpdate(pointerX: self?.pointerXInWindow())
             return event
         }
         // leftMouseDown: if panel is revealed and click x is within panel area, suppress reveal
         mouseDownEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self else { return event }
             let sidebarWidth: CGFloat = 250
-            let distance = CGFloat(edgeDistance(pointerX: Double(event.locationInWindow.x), boundsWidth: Double(self.root.bounds.width), side: self.root.side))
+            guard let x = self.pointerXInWindow() else { return event }
+            let distance = CGFloat(edgeDistance(pointerX: x, boundsWidth: Double(self.root.bounds.width), side: self.root.side))
             if self.edgeReveal.isRevealed && distance <= sidebarWidth {
                 self.mouseDownInside = true
             }
@@ -734,7 +740,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             .sink { [weak self] _ in
                 self?.menuTracking = false
                 // Re-run reveal update with current pointer position
-                self?.runEdgeRevealUpdate(pointerX: Double(self?.window?.mouseLocationOutsideOfEventStream.x ?? 0))
+                self?.runEdgeRevealUpdate(pointerX: self?.pointerXInWindow())
             }
     }
 
@@ -756,6 +762,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // suppressHide: dragging, menu tracking, or visible child window
         let suppressHide = mouseDownInside || menuTracking || hasVisibleChildWindow(window)
 
+        let wasRevealed = edgeReveal.isRevealed
         edgeReveal.update(pointerX: pointerX, now: now, isEnabled: isEnabled, suppressHide: suppressHide, canReveal: canReveal)
 
         // Schedule one-shot hide timer if a deadline was set.
@@ -763,29 +770,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             scheduleRevealHide(deadline)
         }
 
-        // Start/stop the 0.1s poll timer
-        if edgeReveal.isRevealed {
-            startRevealPollTimer()
+        // Poll while the sidebar is collapsed or revealed: mouse-moved events only reach the key window, and a page
+        // window (key while a page has focus) gets none for the strip of window outside it.
+        if edgeReveal.isRevealed || !sidebarVisible {
+            if revealPollTimer == nil { startRevealPollTimer() }
         } else {
             revealPollTimer?.invalidate()
             revealPollTimer = nil
         }
 
-        root.setRevealVisible(edgeReveal.isRevealed, animated: true)
+        // Only on a change: this runs on every poll tick, and each call restarts the reveal animation.
+        if edgeReveal.isRevealed != wasRevealed { root.setRevealVisible(edgeReveal.isRevealed, animated: true) }
     }
 
     private func startRevealPollTimer() {
         revealPollTimer?.invalidate()
-        let pollTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self, let window else { return }
-            let point = window.mouseLocationOutsideOfEventStream
-            let pointerX: Double?
-            if window.contentView?.bounds.contains(point) == false {
-                pointerX = nil
-            } else {
-                pointerX = Double(point.x)
-            }
-            self.runEdgeRevealUpdate(pointerX: pointerX)
+        let pollTimer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.runEdgeRevealUpdate(pointerX: self.pointerXInWindow())
         }
         revealPollTimer = pollTimer
         RunLoop.main.add(pollTimer, forMode: .common)
@@ -801,16 +803,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func onRevealHideTimer() {
-        guard let window else { return }
         // Sample real pointer position instead of passing nil
+        runEdgeRevealUpdate(pointerX: pointerXInWindow())
+    }
+
+    /// The pointer's x in this window's content view, or nil when it is outside the window (or another app's
+    /// window is in front of it there).
+    private func pointerXInWindow() -> Double? {
+        guard let window, let content = window.contentView else { return nil }
         let point = window.mouseLocationOutsideOfEventStream
-        let pointerX: Double?
-        if window.contentView?.bounds.contains(point) == false {
-            pointerX = nil
-        } else {
-            pointerX = Double(point.x)
-        }
-        runEdgeRevealUpdate(pointerX: pointerX)
+        guard content.bounds.contains(point) else { return nil }
+        let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        var front = NSApp.window(withWindowNumber: number)
+        while let w = front, w !== window { front = w.parent }  // a page, overlay or Peek window belongs to this one
+        return front === window ? Double(point.x) : nil
     }
 
     private func hasVisibleChildWindow(_ window: NSWindow) -> Bool {
@@ -819,7 +825,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if child.isVisible && child != window { return true }
         }
         // Check child windows
-        for child in (window.childWindows ?? []) {
+        // Page windows and the page overlay are part of this window, not popups.
+        for child in (window.childWindows ?? []) where !(child is PageOverlayWindow) && !BKTab.isPageWindow(child) {
             if child.isVisible && child != window { return true }
         }
         // Check Popover windows

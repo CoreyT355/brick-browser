@@ -28,6 +28,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "include/views/cef_box_layout.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/views/cef_window.h"
@@ -215,9 +216,57 @@ static BOOL BKUseMockKeychain() {
   return [NSBundle.mainBundle.infoDictionary[@"BrickMockKeychain"] boolValue];
 }
 
+static void (^gChromeWindowURLHandler)(NSString *url, NSString *profilePath);
+
+/// Chrome style: the client of browsers Chrome creates in windows of its own (an extension's chrome.tabs.create,
+/// a welcome page after an install). Brick never shows those windows: the window is made invisible at once, the
+/// first real URL is handed to Brick (which opens it as a sidebar tab), and the browser is closed, which closes
+/// Chrome's window with it.
+class BKAdoptClient : public CefClient, public CefDisplayHandler, public CefLifeSpanHandler {
+ public:
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    Hide(browser);
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    if (main) Adopt(browser, main->GetURL());
+  }
+  void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString &url) override {
+    if (frame->IsMain()) Adopt(browser, url);
+  }
+
+ private:
+  static void Hide(CefRefPtr<CefBrowser> browser) {
+    id handle = (__bridge id)browser->GetHost()->GetWindowHandle();
+    NSWindow *window = [handle isKindOfClass:NSView.class] ? ((NSView *)handle).window : nil;
+    window.alphaValue = 0;
+    window.ignoresMouseEvents = YES;
+    [window orderOut:nil];
+  }
+  void Adopt(CefRefPtr<CefBrowser> browser, const CefString &cefURL) {
+    NSString *url = BKString(cefURL);
+    int id = browser->GetIdentifier();
+    if (url.length == 0 || [url isEqualToString:@"about:blank"] || adopted_.count(id)) return;
+    adopted_.insert(id);
+    Hide(browser);
+    CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
+    NSString *profilePath = context ? BKString(context->GetCachePath()) : @"";
+    NSLog(@"[page] Chrome window adopted as a tab: %@", url);
+    if (gChromeWindowURLHandler) gChromeWindowURLHandler(url, profilePath);
+    browser->GetHost()->CloseBrowser(true);
+  }
+  std::set<int> adopted_;
+  IMPLEMENT_REFCOUNTING(BKAdoptClient);
+};
+
 class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  CefRefPtr<CefClient> GetDefaultClient() override {
+    static CefRefPtr<CefClient> client = new BKAdoptClient();
+    return client;
+  }
   /// Launching Brick again while it runs (Dock click, `open`, another build) must not make CEF open a stray
   /// Chrome-style "New Tab - Chromium" window in the running instance: just bring the app forward.
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line, const CefString &current_directory) override {
@@ -793,6 +842,8 @@ static BOOL gShowsExtensionsToolbar = YES;
 
 + (BOOL)showsExtensionsToolbar { return gShowsExtensionsToolbar; }
 + (void)setShowsExtensionsToolbar:(BOOL)shows { gShowsExtensionsToolbar = shows; }
++ (void (^)(NSString *, NSString *))chromeWindowURLHandler { return gChromeWindowURLHandler; }
++ (void)setChromeWindowURLHandler:(void (^)(NSString *, NSString *))handler { gChromeWindowURLHandler = [handler copy]; }
 static BOOL gEngineStarted = NO;
 
 + (BOOL)usesChromeStyle { return gUsesChromeStyle; }
@@ -1056,9 +1107,26 @@ class BKPageBrowserViewDelegate : public CefBrowserViewDelegate {
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
   cef_chrome_toolbar_type_t GetChromeToolbarType(CefRefPtr<CefBrowserView>) override { return toolbar_; }
   void OnBrowserCreated(CefRefPtr<CefBrowserView>, CefRefPtr<CefBrowser> browser) override;
+  /// The Chrome toolbar only exists once the browser view is in a window; it is then laid out above the page
+  /// (a vertical box, the page taking the rest of the height). Without this the toolbar is never shown.
+  void OnWindowChanged(CefRefPtr<CefView> view, bool added) override {
+    if (!added || toolbarAdded_ || toolbar_ == CEF_CTT_NONE) return;
+    CefRefPtr<CefBrowserView> browserView = view->AsBrowserView();
+    CefRefPtr<CefWindow> window = view->GetWindow();
+    CefRefPtr<CefView> toolbar = browserView ? browserView->GetChromeToolbar() : nullptr;
+    if (!window || !toolbar) return;
+    toolbarAdded_ = true;
+    CefBoxLayoutSettings settings;
+    settings.horizontal = false;
+    CefRefPtr<CefBoxLayout> layout = window->SetToBoxLayout(settings);
+    window->AddChildViewAt(toolbar, 0);
+    layout->SetFlexForView(view, 1);
+    window->Layout();
+  }
  private:
   __weak BKTab *tab_;
   cef_chrome_toolbar_type_t toolbar_;
+  bool toolbarAdded_ = false;
   IMPLEMENT_REFCOUNTING(BKPageBrowserViewDelegate);
 };
 
@@ -1082,6 +1150,8 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 };
 
 #pragma mark - BKTab
+
+static void BKRoundPageWindow(NSWindow *window);
 
 @implementation BKTab {
   CefRefPtr<BKDevToolsResults> _results;
@@ -1253,20 +1323,36 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
   ns.backgroundColor = NSColor.clearColor;
   ns.hasShadow = NO;
   ns.releasedWhenClosed = NO;
-  ns.contentView.wantsLayer = YES;
-  ns.contentView.layer.cornerRadius = 10;  // matches the Alloy browser view's rounding
-  ns.contentView.layer.cornerCurve = kCACornerCurveContinuous;
-  ns.contentView.layer.masksToBounds = YES;
+  BKRoundPageWindow(ns);
   [self bk_syncPageWindow];
+}
+
+/// Clips a page window to the web card's rounded corners. Chromium composites into layers it adds (and sometimes
+/// replaces) under the content view, so the clip goes on the window's root view (the frame view) as well, and is
+/// re-applied on every sync.
+static void BKRoundPageWindow(NSWindow *window) {
+  NSView *content = window.contentView;
+  for (NSView *v in @[ content ?: (id)NSNull.null, content.superview ?: (id)NSNull.null ]) {
+    if (![v isKindOfClass:NSView.class]) continue;
+    if (!v.wantsLayer) v.wantsLayer = YES;
+    CALayer *layer = v.layer;
+    if (layer.cornerRadius != 10) layer.cornerRadius = 10;  // the web card's radius (MainWindowController.webCard)
+    if (layer.cornerCurve != kCACornerCurveContinuous) layer.cornerCurve = kCACornerCurveContinuous;
+    if (!layer.masksToBounds) layer.masksToBounds = YES;
+  }
 }
 
 /// Whenever a page window becomes key or main, its parent (the Brick window) is made main again in the same
 /// run-loop turn, so NSApp.mainWindow stays the Brick window and the page window is only key.
+static NSHashTable<NSWindow *> *gPageWindows;
+
++ (BOOL)isPageWindow:(NSWindow *)window { return window && [gPageWindows containsObject:window]; }
+
 + (void)bk_trackPageWindow:(NSWindow *)window {
-  static NSHashTable<NSWindow *> *pageWindows;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    pageWindows = [NSHashTable weakObjectsHashTable];
+    gPageWindows = [NSHashTable weakObjectsHashTable];
+    NSHashTable<NSWindow *> *pageWindows = gPageWindows;
     void (^keepMain)(NSNotification *) = ^(NSNotification *note) {
       NSWindow *w = note.object;
       if (![pageWindows containsObject:w]) return;
@@ -1276,7 +1362,7 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:keepMain];
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeMainNotification object:nil queue:nil usingBlock:keepMain];
   });
-  [pageWindows addObject:window];
+  [gPageWindows addObject:window];
 }
 
 - (void)bk_pageWindowDestroyed {
@@ -1310,6 +1396,7 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
                                      host.isMiniaturized, frame.size);
   if (!CGRectIsEmpty(frame) && !NSEqualRects(page.frame, NSRectFromCGRect(frame)))
     [page setFrame:NSRectFromCGRect(frame) display:NO];
+  BKRoundPageWindow(page);
   if (show) {
     if (!page.isVisible) {
       [page orderWindow:NSWindowAbove relativeTo:host.windowNumber];

@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeMainWindow(primary: true)
         NSApp.activate(ignoringOtherApps: true)
         installShortcutMonitor()
+        BKEngine.chromeWindowURLHandler = { [weak self] url, profilePath in
+            self?.openFromChromeWindow(url, profilePath: profilePath)
+        }
 
         store.archiveStaleTabs()
         archiveTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
@@ -310,6 +313,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
+    /// A page Chrome wanted in a window of its own (an extension's welcome page, chrome.tabs.create) becomes a
+    /// sidebar tab in the front window: in the current space when it uses the opening profile, else in the first
+    /// space that does.
+    private func openFromChromeWindow(_ url: String, profilePath: String) {
+        guard let c = controllers.first(where: { !$0.session.store.isPrivate && $0.session === session })
+                ?? controllers.first(where: { !$0.session.store.isPrivate }) else { return }
+        let s = c.session
+        let folder = (profilePath as NSString).lastPathComponent
+        let profileID = folder.hasPrefix("Profile-") ? UUID(uuidString: String(folder.dropFirst("Profile-".count))) : nil
+        let space = s.currentSpace.profileID == profileID
+            ? s.currentSpace : (s.store.state.spaces.first { $0.profileID == profileID } ?? s.currentSpace)
+        if space.id != s.currentSpace.id, let index = s.store.state.spaces.firstIndex(where: { $0.id == space.id }) {
+            s.selectSpace(at: index)
+        }
+        s.openTab(url, foreground: true, in: space.id)
+        c.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc func manageExtensions(_ sender: Any?) { session?.openTab("chrome://extensions") }
     @objc func openChromeWebStore(_ sender: Any?) { session?.openTab("https://chromewebstore.google.com/") }
 

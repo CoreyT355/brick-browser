@@ -67,6 +67,10 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// Chrome style: show Chrome's slim toolbar strip above pages (it carries extension buttons and the Extensions menu).
 /// Applies to tabs created afterwards.
 @property (class, nonatomic) BOOL showsExtensionsToolbar;
+/// Chrome style: called on the main thread when Chrome itself tries to open a page in a window of its own (an
+/// extension's chrome.tabs.create or chrome.windows.create, for example). Brick opens the URL as a tab instead and
+/// closes Chrome's window. profilePath is the opening profile's cache path (empty for the default profile).
+@property (class, nonatomic, copy, nullable) void (^chromeWindowURLHandler)(NSString *url, NSString *profilePath);
 /// Runs the Chromium/AppKit message loop until +quitMessageLoop. Blocks.
 + (void)runMessageLoop;
 + (void)quitMessageLoop;
@@ -133,6 +137,8 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 @property (nonatomic, readonly, copy) NSString *initialURL;
 /// Chrome style only: the frameless window that shows this tab's page (nil in Alloy style or before activation).
 @property (nonatomic, readonly, nullable) NSWindow *pageWindow;
+/// Chrome style: whether the window is some tab's page window.
++ (BOOL)isPageWindow:(nullable NSWindow *)window;
 /// Chrome style: "none", "normal" or "location", the Chrome toolbar this tab's page was created with.
 @property (nonatomic, readonly, copy) NSString *chromeToolbarKind;
 
