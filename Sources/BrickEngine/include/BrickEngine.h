@@ -100,7 +100,7 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 @interface BKProfile : NSObject
 /// Today's behaviour: the global request context.
 + (BKProfile *)defaultProfile;
-/// Persistent; data lives under <cache root>/Profiles/<identifier>. The same identifier returns the same
+/// Persistent; data lives in <cache root>/Profile-<identifier> (Chrome only accepts direct children of the root). The same identifier returns the same
 /// instance for the whole run.
 + (BKProfile *)profileWithIdentifier:(NSString *)identifier;
 /// A new in-memory profile on every call; nothing reaches disk.

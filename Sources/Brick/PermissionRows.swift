@@ -11,7 +11,8 @@ struct PermissionRow: Equatable, Identifiable {
 /// Display rows for the remembered-permissions list, sorted by site then permission wording.
 func permissionRows(from entries: [[String: Any]], profileNames: [UUID: String]) -> [PermissionRow] {
     func profileName(for path: String) -> String {
-        guard let range = path.range(of: "/Profiles/") else { return "Default" }
+        // `<root>/Profile-<uuid>` today; `<root>/Profiles/<uuid>` before profiles could be persisted.
+        guard let range = path.range(of: "/Profile-") ?? path.range(of: "/Profiles/") else { return "Default" }
         let component = path[range.upperBound...].split(separator: "/").first.map(String.init) ?? ""
         guard let uuid = UUID(uuidString: component) else { return "Deleted profile" }
         return profileNames[uuid] ?? "Deleted profile"

@@ -269,6 +269,11 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 @end
 
 @interface BKProfile ()
+/// Whether the profile can host browsers: false until CEF has finished creating its Chrome profile (asynchronous for
+/// every non-default profile). Browsers created before that fail.
+- (BOOL)bk_ready;
+/// Runs the block on the main thread once the profile is ready (immediately if it already is).
+- (void)bk_whenReady:(void (^)(void))block;
 /// Nil for the default profile (the global context).
 - (CefRefPtr<CefRequestContext>)bk_context;
 @end
@@ -799,7 +804,7 @@ class BKClient : public BKBaseClient,
   return gLibraryLoader->LoadInMain();
 }
 
-static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Profiles/<id>
+static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Profile-<id>
 static BOOL gUsesChromeStyle = NO;
 static BOOL gShowsExtensionsToolbar = YES;
 
@@ -884,11 +889,25 @@ class BKCookiesDeleted : public CefDeleteCookiesCallback {
 
 static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
 
+/// Reports when a request context's Chrome profile has been created.
+class BKContextHandler : public CefRequestContextHandler {
+ public:
+  explicit BKContextHandler(void (^ready)(void)) : ready_([ready copy]) {}
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext>) override {
+    if (ready_) ready_();
+  }
+ private:
+  void (^ready_)(void);
+  IMPLEMENT_REFCOUNTING(BKContextHandler);
+};
+
 @implementation BKProfile {
   CefRefPtr<CefRequestContext> _context;
   NSString *_identifier;
   BOOL _ephemeral;
   BOOL _isDefault;
+  BOOL _ready;
+  NSMutableArray<void (^)(void)> *_waiting;
 }
 
 + (BKProfile *)defaultProfile {
@@ -924,8 +943,26 @@ static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
 - (NSString *)identifier { return _identifier; }
 - (BOOL)isEphemeral { return _ephemeral; }
 
+/// Chrome's profile manager only accepts a profile directory that is a direct child of the root cache path
+/// (`Profiles/<id>` is refused and silently falls back to memory), so each profile is `<root>/Profile-<id>`.
 + (NSString *)pathForIdentifier:(NSString *)identifier {
-  return [[gCacheRoot stringByAppendingPathComponent:@"Profiles"] stringByAppendingPathComponent:identifier];
+  return [gCacheRoot stringByAppendingPathComponent:[@"Profile-" stringByAppendingString:identifier]];
+}
+
+- (BOOL)bk_ready { return _isDefault || _ready; }
+
+- (void)bk_whenReady:(void (^)(void))block {
+  if ([self bk_ready]) { block(); return; }
+  if (!_waiting) _waiting = [NSMutableArray array];
+  [_waiting addObject:[block copy]];
+  [self bk_context];  // creating the context starts the profile
+}
+
+- (void)bk_contextBecameReady {
+  _ready = YES;
+  NSArray *waiting = _waiting;
+  _waiting = nil;
+  for (void (^block)(void) in waiting) block();
 }
 
 - (CefRefPtr<CefRequestContext>)bk_context {
@@ -938,7 +975,10 @@ static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
       CefString(&settings.cache_path) = path.UTF8String;
       settings.persist_session_cookies = true;
     }  // empty cache_path = in memory
-    _context = CefRequestContext::CreateContext(settings, nullptr);
+    __weak BKProfile *weakSelf = self;
+    _context = CefRequestContext::CreateContext(settings, new BKContextHandler(^{
+      dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf bk_contextBecameReady]; });
+    }));
   }
   return _context;
 }
@@ -1133,6 +1173,16 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 
 - (void)activate {
   if (_closing) return;
+  if (!_browser && ![_profile bk_ready]) {
+    // A named profile's Chrome profile is created asynchronously; browsers can only be created in it afterwards.
+    _active = YES;
+    __weak BKTab *weakSelf = self;
+    [_profile bk_whenReady:^{
+      BKTab *tab = weakSelf;
+      if (tab && !tab->_closing && !tab->_browser && tab->_active) [tab activate];
+    }];
+    return;
+  }
   if (BKEngine.usesChromeStyle) { [self bk_activateChromeStyle]; return; }
   if (!_browser) {
     if (!_view.window) return;  // must be in a window to create
@@ -1155,6 +1205,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 
 - (void)deactivate {
   if (BKEngine.usesChromeStyle) { [self bk_deactivateChromeStyle]; return; }
+  _active = NO;
   if (!_browser) return;
   _browser->GetHost()->SetFocus(false);
   self.browserView.hidden = YES;

@@ -34,10 +34,18 @@ Tried (all on throwaway data): `<root>/<uuid>`, `<root>/Profile <uuid>`, `<root>
 "Cannot create profile" error, but `CreateBrowserSync` then returns a null browser (the app crashes in `-[BKTab
 activate]`) because the context is not initialised yet. Lowercase ids under `Profiles/` still fail.
 
+## Fix (applied)
+
+- Named profiles now live in `<root>/Profile-<id>`, a direct child of the root cache path, which Chrome accepts.
+- A named profile is created asynchronously, so `BKProfile` creates its request context with a handler and a `BKTab`
+  only creates its browser after `OnRequestContextInitialized` (`bk_whenReady:`). Both engines go through this path.
+- Verified both ways on throwaway data: a cookie set in the default and in a named profile by one engine is present
+  when the other engine opens the same data, `Profile-<id>/Cookies` exists, there is no "Cannot create profile" error,
+  and a private window writes nothing under its own profile.
+- Existing installs: named profiles never wrote anything to disk before, so there is nothing to migrate; an old empty
+  `Profiles/` directory is left alone. Permission rows still recognise the old path form.
+
 ## Decision
 
 - Default profile: **no migration** (shared `Default/` directory, both directions verified).
-- Named profiles: **open**. A real fix needs direct-child profile directories and creating browsers only after the
-  context reports `OnRequestContextInitialized`, in both engines. Because nothing is persisted today, there is no
-  existing named-profile data to migrate. Waiting on a decision to change the on-disk layout (handoff 51 said to keep
-  `Profiles/<uuid>`).
+- Named profiles: **no migration needed** (nothing was ever persisted); layout changed to `<root>/Profile-<id>`.
