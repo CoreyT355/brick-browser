@@ -25,6 +25,8 @@ final class WindowSession: ObservableObject {
     @Published private(set) var selectedItemBySpace: [UUID: UUID]
     /// +1 when the last switch moved to a later space, -1 to an earlier one; the sidebar slides that way.
     @Published private(set) var spaceDirection = 1
+    /// A second tab ⌘- or ⇧-clicked in the sidebar: it goes into a split with the selected tab ("Open in Split View").
+    @Published private(set) var splitPick: UUID?
 
     /// The window controller shows these tabs (empty: empty state): one for a tab, 2...4 for a split;
     /// the index is the focused pane.
@@ -70,6 +72,7 @@ final class WindowSession: ObservableObject {
     // MARK: Selection
 
     func select(_ id: UUID?) {
+        splitPick = nil
         let space = currentSpace.id
         if let id {
             // Selecting a tab that sits in a split selects the split and focuses that pane.
@@ -128,6 +131,33 @@ final class WindowSession: ObservableObject {
 
     func separateSplit(_ rowID: UUID) { store.dissolveSplit(rowID) }
 
+    /// Whether `id` can join the selected tab in a split: both are plain tabs (not splits) outside Favorites.
+    func canSplit(withSelected id: UUID) -> Bool {
+        guard let row = selectedRowID, row != id,
+              store.item(row)?.tabData != nil, store.location(of: row) != .favorites,
+              store.item(id)?.tabData != nil, store.location(of: id) != .favorites else { return false }
+        return true
+    }
+
+    /// ⌘/⇧-click: picks (or un-picks) the second tab of a two-tab split. Picking another replaces it.
+    func toggleSplitPick(_ id: UUID) {
+        guard canSplit(withSelected: id) else { NSSound.beep(); return }
+        splitPick = splitPick == id ? nil : id
+    }
+
+    /// Puts the selected tab and `other` (default: the picked tab) side by side, the selected one on the left.
+    func splitSelected(with other: UUID? = nil) {
+        guard let other = other ?? splitPick, let row = selectedRowID, canSplit(withSelected: other) else { return }
+        splitPick = nil
+        if let split = store.insertIntoSplit(other, row: row, at: 1) { select(split) }
+    }
+
+    /// Splits the selected row back into separate tabs.
+    func separateSelectedSplit() {
+        guard let row = selectedRowID, store.item(row)?.splitData != nil else { return }
+        separateSplit(row)
+    }
+
     /// Hands the window the tabs of the current selection.
     func showSelection() {
         let space = currentSpace.id
@@ -159,6 +189,7 @@ final class WindowSession: ObservableObject {
 
     func selectSpace(at index: Int) {
         guard store.state.spaces.indices.contains(index), index != spaceIndex else { return }
+        splitPick = nil
         // Publish the direction first and change the space on the next turn: SwiftUI plays a
         // removed view's transition as it was last rendered, so the direction must already be
         // in the old content when it leaves.

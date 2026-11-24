@@ -57,6 +57,8 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
 ## Browser behavior
 
+- **Search:** text that isn't an address goes to DuckDuckGo by default; Settings > General > Search engine switches to Google or a custom engine (a URL with `%s` where the search terms go).
+- **Split view:** select a tab, ⌘- or ⇧-click a second one, then right-click › Open in Split View (or right-click any tab › Open in Split View with Current Tab). Right-click the split › Separate Tabs (or Tabs › Separate Split) puts them back.
 - **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens a real popup window so `window.opener` works (OAuth / "Sign in with …").
 - **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (Settings > Permissions lists and forgets them). Screen sharing is refused.
 - **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (2)`), and the Dock's Downloads stack bounces.

@@ -503,12 +503,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Control-Shift-=: a new pane next to the selected tab; the command bar picks what goes in it.
     func addSplitPane() {
         guard let window, session.canAddPane, let row = session.selectedRowID else { NSSound.beep(); return }
-        commandBar.show(over: window, editingCurrentURL: false, splitTarget: row)
+        commandBar.show(over: window, centeredOn: pageAreaOnScreen, editingCurrentURL: false, splitTarget: row)
     }
 
     func openCommandBar(editingCurrentURL: Bool) {
         guard let window else { return }
-        commandBar.show(over: window, editingCurrentURL: editingCurrentURL)
+        commandBar.show(over: window, centeredOn: pageAreaOnScreen, editingCurrentURL: editingCurrentURL)
+    }
+
+    /// The web card on screen: the command bar centers on it.
+    private var pageAreaOnScreen: NSRect? {
+        guard let window, webCard.window === window else { return nil }
+        return window.convertToScreen(webCard.convert(webCard.bounds, to: nil))
     }
 
     // MARK: Capture

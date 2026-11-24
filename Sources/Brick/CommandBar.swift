@@ -59,7 +59,8 @@ final class CommandBarController: NSObject, ObservableObject {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    func show(over window: NSWindow, editingCurrentURL: Bool, splitTarget: UUID? = nil) {
+    /// Shows the bar centered on `area` (a screen rect: the page area), or on the window when it is nil.
+    func show(over window: NSWindow, centeredOn area: NSRect? = nil, editingCurrentURL: Bool, splitTarget: UUID? = nil) {
         self.editingCurrentURL = editingCurrentURL
         self.splitTarget = splitTarget
         let current = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
@@ -69,9 +70,8 @@ final class CommandBarController: NSObject, ObservableObject {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         let size = NSSize(width: 640, height: 380)
-        let frame = window.frame
-        panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 140,
-                              width: size.width, height: size.height), display: true)
+        let frame = area ?? window.frame
+        panel.setFrame(commandBarFrame(size: size, centeredOn: frame), display: true)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         installKeyMonitor()
@@ -193,7 +193,7 @@ struct CommandBarView: View {
         switch row {
         case .open(let text):
             let url = text.resolvedURL
-            let isSearch = url == BrickSettings.shared.searchEngine.url(for: text)
+            let isSearch = url == BrickSettings.shared.searchURL(for: text)
             HStack {
                 Image(systemName: isSearch ? "magnifyingglass" : "arrow.up.right.square")
                 Text(isSearch ? "Search for “\(text)”" : url).lineLimit(1)
@@ -229,4 +229,11 @@ struct CommandBarView: View {
             }
         }
     }
+}
+
+/// The command bar's frame: centered on the area, kept inside it when the area is smaller than the bar.
+func commandBarFrame(size: NSSize, centeredOn area: NSRect) -> NSRect {
+    let x = area.midX - size.width / 2
+    let y = min(max(area.midY - size.height / 2, area.minY), area.maxY - size.height)
+    return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
 }

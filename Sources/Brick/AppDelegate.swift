@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func addSplitView(_ sender: Any?) { main?.addSplitPane() }
     @objc func removePane(_ sender: Any?) { session?.removeFocusedPane() }
+    @objc func separateSplit(_ sender: Any?) { session?.separateSelectedSplit() }
     @objc func focusNextPane(_ sender: Any?) { session?.moveFocus(+1) }
     @objc func focusPreviousPane(_ sender: Any?) { session?.moveFocus(-1) }
     @objc func newWindow(_ sender: Any?) { makeMainWindow(primary: false) }
@@ -342,6 +343,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if item.action == #selector(manageExtensions(_:)) || item.action == #selector(openChromeWebStore(_:)) {
             return BKEngine.usesChromeStyle
         }
+        if item.action == #selector(separateSplit(_:)) {
+            return session.flatMap { s in s.selectedRowID.flatMap { s.store.item($0)?.splitData } } != nil
+        }
         return true
     }
     @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
@@ -434,6 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Pin / Unpin Tab", #selector(togglePin), "d", target: self),
             item("Add Split View", #selector(addSplitView), "=", [.control, .shift], target: self),
             item("Remove Pane", #selector(removePane), "-", [.control, .shift], target: self),
+            item("Separate Split", #selector(separateSplit), "", target: self),
             item("Focus Next Pane", #selector(focusNextPane), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.control, .option], target: self),
             item("Focus Previous Pane", #selector(focusPreviousPane), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.control, .option], target: self),
             item("Next Tab", #selector(nextTab), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option], target: self),

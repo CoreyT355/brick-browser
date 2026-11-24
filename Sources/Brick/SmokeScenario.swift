@@ -344,8 +344,21 @@ enum SmokeScenario {
                         after(1.5) {
                             let remaining = controller.smokePanes
                             log("split panes=\(remaining.count) aligned=\(remaining.allSatisfy { isAligned($0) } ? 1 : 0) stray page windows=\(strayPageWindows(keeping: remaining))")
-                            log("done")
-                            finish()
+                            // The sidebar's two-tab split: select one tab, pick the other, Open in Split View;
+                            // then Separate Split.
+                            target.session.select(first)
+                            target.session.toggleSplitPick(second)
+                            let picked = target.session.splitPick == second
+                            target.session.splitSelected()
+                            after(1.5) {
+                                log("picked=\(picked ? 1 : 0) split panes=\(controller.smokePanes.count)")
+                                target.session.separateSelectedSplit()
+                                after(1.5) {
+                                    log("separated panes=\(controller.smokePanes.count)")
+                                    log("done")
+                                    finish()
+                                }
+                            }
                         }
                     }
                 }

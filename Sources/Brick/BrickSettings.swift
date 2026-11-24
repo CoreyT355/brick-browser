@@ -11,6 +11,13 @@ final class BrickSettings: ObservableObject {
     @Published var searchEngine: SearchEngine {
         didSet { defaults.set(searchEngine.rawValue, forKey: "settings.searchEngine") }
     }
+    /// The custom search engine: a URL with %s where the query goes.
+    @Published var customSearchURL: String {
+        didSet { defaults.set(customSearchURL, forKey: "settings.customSearchURL") }
+    }
+
+    /// The results page for a query with the chosen engine.
+    func searchURL(for query: String) -> String { searchEngine.url(for: query, customTemplate: customSearchURL) }
     @Published var archiveAfterHours: Int {
         didSet { defaults.set(archiveAfterHours, forKey: "settings.archiveAfterHours") }
     }
@@ -51,7 +58,9 @@ final class BrickSettings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     private init() {
-        searchEngine = defaults.string(forKey: "settings.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .google
+        // DuckDuckGo by default; a saved engine Brick no longer offers (Bing, Kagi, Ecosia) also falls back to it.
+        searchEngine = defaults.string(forKey: "settings.searchEngine").flatMap(SearchEngine.init(rawValue:)) ?? .duckDuckGo
+        customSearchURL = defaults.string(forKey: "settings.customSearchURL") ?? ""
         let hours = defaults.object(forKey: "settings.archiveAfterHours") as? Int ?? 12
         sidebarSide = defaults.string(forKey: "settings.sidebarSide").flatMap(SidebarSide.init(rawValue:)) ?? .left
         airTrafficRules = defaults.data(forKey: "settings.airTrafficRules").flatMap { try? JSONDecoder().decode([AirTrafficRule].self, from: $0) } ?? []

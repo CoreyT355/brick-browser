@@ -325,7 +325,8 @@ struct SidebarRow: View {
         }
     }
 
-    private var isSelected: Bool { session.selectedRowID == item.id }
+    /// Selected, or picked as the second tab of a split (both are drawn selected).
+    private var isSelected: Bool { session.selectedRowID == item.id || session.splitPick == item.id }
 
     /// One row for a split: a favicon per pane (click one to focus it) and the focused pane's title.
     private func splitRow(_ split: SplitData) -> some View {
@@ -445,7 +446,11 @@ struct SidebarRow: View {
                 .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 3, y: 1)
         }
         .contentShape(Rectangle())
-        .onTapGesture { session.select(item.id) }
+        .onTapGesture {
+            // ⌘- or ⇧-click picks a second tab for a split, as in Arc; right-click › Open in Split View.
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.command) || flags.contains(.shift) { session.toggleSplitPick(item.id) } else { session.select(item.id) }
+        }
         .onHover { hovering = $0 }
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
@@ -515,6 +520,14 @@ struct ItemMenu: View {
     var onRename: (SidebarView.RenameTarget) -> Void
 
     var body: some View {
+        // Two tabs picked (the selected one and a ⌘/⇧-clicked one), or any other tab: side by side.
+        if session.splitPick != nil && (item.id == session.splitPick || item.id == session.selectedRowID) {
+            Button("Open in Split View") { session.splitSelected() }
+            Divider()
+        } else if session.canSplit(withSelected: item.id) {
+            Button("Open in Split View with Current Tab") { session.splitSelected(with: item.id) }
+            Divider()
+        }
         if let data = item.tabData {
             switch store.location(of: item.id) {
             case .today: Button("Pin Tab") { store.togglePin(item.id) }
@@ -526,13 +539,6 @@ struct ItemMenu: View {
             }
             if store.location(of: item.id) != .favorites && !store.isPrivate {
                 Button("Add to Favorites") { store.addToFavorites(item.id) }
-            }
-            Button("Boost This Site…") {
-                let url = store.live[item.id]?.url ?? data.url
-                if let host = URL(string: url)?.host {
-                    let site = registrableDomain(of: host)
-                    BoostEditorController.show(boost: BoostStore.shared.boosts.first { $0.site == site }, site: site, store: store)
-                }
             }
             Button("Copy URL") {
                 NSPasteboard.general.clearContents()

@@ -278,7 +278,7 @@ extension String {
         if text.contains("://") || text.hasPrefix("about:") { return text }
         let looksLikeHost = !text.contains(" ") && (text.contains(".") || text.hasPrefix("localhost"))
         if looksLikeHost { return "https://" + text }
-        return BrickSettings.shared.searchEngine.url(for: text)
+        return BrickSettings.shared.searchURL(for: text)
     }
 }
 

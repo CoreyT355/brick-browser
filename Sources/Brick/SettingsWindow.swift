@@ -90,6 +90,13 @@ struct SettingsView: View {
             Picker("Search engine", selection: $settings.searchEngine) {
                 ForEach(SearchEngine.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
+            if settings.searchEngine == .custom {
+                TextField("Search URL", text: $settings.customSearchURL, prompt: Text(SearchEngine.customExample))
+                Text(SearchEngine.isValidTemplate(settings.customSearchURL)
+                     ? "Put %s where the search terms go."
+                     : "Enter an http(s) address with %s where the search terms go. Until then, searches use DuckDuckGo.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Archive Today tabs after", selection: $settings.archiveAfterHours) {
                 ForEach(BrickSettings.archiveChoices, id: \.self) { Text(Self.label(forHours: $0)).tag($0) }
             }
@@ -279,7 +286,7 @@ struct PermissionsSettingsTab: View {
     }
 }
 
-/// Every boost: toggle, edit, delete. New boosts start from a tab's context menu ("Boost This Site…").
+/// Every boost: toggle, edit, delete. New boosts start from the command bar ("Boost This Site").
 struct BoostsSettingsTab: View {
     let store: BrowserStore
     @ObservedObject private var boosts = BoostStore.shared
@@ -287,7 +294,7 @@ struct BoostsSettingsTab: View {
     var body: some View {
         Form {
             if boosts.boosts.isEmpty {
-                Text("No boosts yet. Right-click a tab and choose “Boost This Site…”.").foregroundStyle(.secondary)
+                Text("No boosts yet. Open the command bar (⌘T) and choose “Boost This Site”.").foregroundStyle(.secondary)
             }
             ForEach(boosts.boosts) { boost in
                 HStack {
