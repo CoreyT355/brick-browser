@@ -18,6 +18,7 @@ enum SmokeScenario {
             switch name {
             case "basic": basic(delegate)
             case "focus": focus(delegate)
+            case "overlays": overlays(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -106,6 +107,43 @@ enum SmokeScenario {
                                     String(describing: type(of: $0)).contains("CefNSWindow") && !pageWindows.contains($0)
                                 }.count
                                 log("chrome windows=\(chrome)")
+                                log("done")
+                                finish()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Find bar, toast and the revealed sidebar panel are drawn above the page, and the overlay lets clicks through.
+    @MainActor private static func overlays(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        target.session.openTab("https://example.com/")
+        var waited = 0.0
+        poll(every: 0.1, until: {
+            waited += 0.1
+            guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
+            let live = target.store.live[id]
+            return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
+        }) {
+            after(1.0) {
+                controller.openFind()
+                after(0.5) {
+                    log("find visible=\(controller.smokeFindVisible() ? 1 : 0) above page=\(controller.smokeOverlayAbovePage() ? 1 : 0)")
+                    log("toast host=\(controller.smokeToastHost())")
+                    controller.smokeToggleSidebar()  // collapse
+                    after(1.0) {
+                        controller.smokeForceReveal(true)
+                        after(0.3) {
+                            log("reveal panel above page=\(controller.smokeRevealPanelAbovePage() ? 1 : 0)")
+                            controller.smokeForceReveal(false)
+                            controller.smokeToggleSidebar()  // restore
+                            after(1.0) {
+                                log("overlay accepts page-centre=\(controller.smokeOverlayAccepts(findBar: false) ? 1 : 0) find-bar=\(controller.smokeOverlayAccepts(findBar: true) ? 1 : 0)")
                                 log("done")
                                 finish()
                             }

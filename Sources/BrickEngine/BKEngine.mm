@@ -38,6 +38,8 @@
 #include "brick_site.h"
 #include "brick_ubo.h"
 
+NSNotificationName const BKTabPageWindowDidAttachNotification = @"BKTabPageWindowDidAttachNotification";
+
 static NSString *BKString(const CefString &s) {
   return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
 }
@@ -1202,9 +1204,11 @@ class BKPageWindowDelegate : public CefWindowDelegate {
     [self bk_logPageFrame:_loggedFrame visible:0 parent:0];
     return;
   }
+  BOOL attached = NO;
   if (page.parentWindow != host) {
     if (page.parentWindow) [page.parentWindow removeChildWindow:page];
     [host addChildWindow:page ordered:NSWindowAbove];
+    attached = YES;
   }
   NSRect onScreen = [host convertRectToScreen:[_view convertRect:_view.bounds toView:nil]];
   CGRect frame = BKPageWindowFrame(NSRectToCGRect(onScreen), host.backingScaleFactor);
@@ -1213,10 +1217,14 @@ class BKPageWindowDelegate : public CefWindowDelegate {
   if (!CGRectIsEmpty(frame) && !NSEqualRects(page.frame, NSRectFromCGRect(frame)))
     [page setFrame:NSRectFromCGRect(frame) display:NO];
   if (show) {
-    if (!page.isVisible) [page orderWindow:NSWindowAbove relativeTo:host.windowNumber];
+    if (!page.isVisible) {
+      [page orderWindow:NSWindowAbove relativeTo:host.windowNumber];
+      attached = YES;
+    }
   } else if (page.isVisible) {
     [page orderOut:nil];
   }
+  if (attached) [NSNotificationCenter.defaultCenter postNotificationName:BKTabPageWindowDidAttachNotification object:host];
   [self bk_logPageFrame:page.frame visible:show ? 1 : 0 parent:host.windowNumber];
 }
 

@@ -21,6 +21,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var shownTab: BKTab?  // the focused pane
     private var shownPanes: [BKTab] = []
     private let paneOverlay = PaneOverlayView(frame: .zero)
+    /// Chrome style: page windows cover the card, so everything drawn over the page lives in this transparent child
+    /// window instead. `cardMirror` has the card's geometry inside it (toasts, Peek, capture and the pane overlay).
+    private var overlayWindow: PageOverlayWindow?
+    private let cardMirror = NSView()
+    private let paneRing = PaneFocusRingView()
+    private var usesOverlay: Bool { BKEngine.usesChromeStyle }
+    /// Where views drawn over the page go.
+    private var pageHost: NSView { usesOverlay ? cardMirror : webCard }
     /// Divider positions while one is being dragged (committed to the store on release).
     private var dragFractions: [Double]?
     private var dragWatch: Timer?
@@ -73,6 +81,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let split = self.store.insertIntoSplit(id, row: row, at: index) { self.session.select(split) }
         }
         webCard.addSubview(paneOverlay)
+        ensureOverlay()
         startPaneInteractions()
         webCard.postsFrameChangedNotifications = true
         paneResizeObserver = NotificationCenter.default.addObserver(
@@ -109,6 +118,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let m = mouseUpEdge { NSEvent.removeMonitor(m) }
         menuBeginObserver?.cancel()
         menuEndObserver?.cancel()
+    }
+
+    /// Chrome style: creates the overlay window and moves the find bar, swipe indicator and pane overlay into it.
+    @discardableResult
+    private func ensureOverlay() -> PageOverlayWindow? {
+        guard usesOverlay, let window else { return nil }
+        if let existing = overlayWindow { return existing }
+        let overlay = PageOverlayWindow(host: window)
+        overlayWindow = overlay
+        overlay.root.addSubview(cardMirror)
+        cardMirror.wantsLayer = true
+        cardMirror.addSubview(paneOverlay)
+        paneRing.isHidden = true
+        cardMirror.addSubview(paneRing)
+        overlay.root.addSubview(findHost)
+        overlay.root.addSubview(swipeIndicator)
+        overlay.root.passThroughViews = [cardMirror, swipeIndicator]
+        overlay.extraInteractiveFrames = { [weak self] in self?.overlayExtraFrames() ?? [] }
+        overlay.acceptsWhilePressed = { [weak self] in self?.paneOverlay.dragActive ?? false }
+        root.overlayRoot = overlay.root
+        syncCardMirror()
+        overlay.syncToHost()
+        return overlay
+    }
+
+    private func syncCardMirror() {
+        guard usesOverlay, cardMirror.frame != webCard.frame else { return }
+        cardMirror.frame = webCard.frame
+    }
+
+    /// Where the overlay takes the mouse beyond its direct subviews: the split dividers, the whole card while a tab is
+    /// dragged over it, and whatever was added to the card mirror (Peek, capture overlay, toasts).
+    private func overlayExtraFrames() -> [CGRect] {
+        guard let overlay = overlayWindow else { return [] }
+        var frames: [CGRect] = []
+        for divider in paneOverlay.dividers where !divider.isHidden {
+            frames.append(overlay.root.convert(divider.bounds, from: divider))
+        }
+        if paneOverlay.dragActive { frames.append(overlay.root.convert(paneOverlay.bounds, from: paneOverlay)) }
+        for view in cardMirror.subviews where view !== paneOverlay && view !== paneRing {
+            guard !view.isHidden, view.alphaValue > 0.01 else { continue }
+            frames.append(overlay.root.convert(view.bounds, from: view))
+        }
+        return frames
     }
 
     private func buildViews() {
@@ -216,13 +269,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         controller.onExpand = { [weak self] in self?.expandPeek() }
         peek = controller
         peekSource = source
-        controller.present(in: webCard)
+        controller.present(in: pageHost)
+        overlayWindow?.takeKey()  // Esc / ⌘↩ are read from the window that shows the card
     }
 
     private func closePeek(animated: Bool) {
         guard let controller = peek else { return }
         peek = nil
         peekSource = nil
+        releaseOverlayKey()
         controller.dismiss(destroy: true, animated: animated)
     }
 
@@ -231,6 +286,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let controller = peek, let source = peekSource else { return }
         peek = nil
         peekSource = nil
+        releaseOverlayKey()
         let tab = controller.tab
         let title = controller.title, url = controller.url
         controller.dismiss(destroy: false, animated: false) { [self] in
@@ -321,7 +377,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
             if tab.view.superview !== webCard { webCard.addSubview(tab.view) }
         }
-        webCard.addSubview(paneOverlay, positioned: .above, relativeTo: nil)
+        if !usesOverlay { webCard.addSubview(paneOverlay, positioned: .above, relativeTo: nil) }
         applyPaneLayout()
         for tab in tabs where tab !== newFocus { tab.activate() }
         newFocus?.activate()
@@ -330,8 +386,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Lays the panes out in the card: one fills it; a split uses SplitLayout with a gap, and the focused pane
     /// gets an accent outline. Dividers sit in the gaps.
     private func applyPaneLayout() {
+        syncCardMirror()
         peek?.layout(in: webCard.bounds)
         paneOverlay.frame = webCard.bounds
+        paneRing.isHidden = true
         guard !shownPanes.isEmpty else {
             paneOverlay.paneFrames = []
             paneOverlay.setDividers([]) { _, _ in }
@@ -356,6 +414,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             tab.view.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }
         paneOverlay.paneFrames = frames
+        if usesOverlay, let focused = shownPanes.firstIndex(where: { $0 === shownTab }), frames.indices.contains(focused) {
+            paneRing.frame = frames[focused]
+            paneRing.isHidden = false
+        }
         let gaps = zip(frames, frames.dropFirst()).map { NSRect(x: $0.0.maxX - 2, y: 0, width: 10, height: webCard.bounds.height) }
         paneOverlay.setDividers(gaps) { [weak self] divider, _ in
             divider.onDrag = { [weak self] i, x in self?.dragDivider(i, to: x) }
@@ -450,26 +512,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// ⌘⇧2: dim the focused pane and let the user drag a region (or capture it all).
     func startCapture() {
         guard let tab = shownTab, captureOverlay == nil else { return }
-        let overlay = CaptureOverlayView(frame: tab.view.frame)
+        let overlay = CaptureOverlayView(frame: tab.view.frame)  // card coordinates; pageHost has the card's geometry
         overlay.autoresizingMask = []
         overlay.onFinish = { [weak self, weak tab, weak overlay] rect, fullPage in
             guard let self, let overlay else { return }
             overlay.removeFromSuperview()
             self.captureOverlay = nil
+            self.releaseOverlayKey()
             guard let tab, rect != nil || fullPage else { return }
             let css = rect.map {
                 cssRect(fromViewRect: $0, viewHeight: overlay.bounds.height, viewIsFlipped: overlay.isFlipped, zoomLevel: tab.zoomLevel())
             } ?? .zero
             tab.captureRegion(css, fullPage: fullPage) { [weak self] image in
                 guard let self, let image, CaptureStore.save(image) != nil else { NSSound.beep(); return }
-                CaptureToast.show(in: self.webCard) {
+                CaptureToast.show(in: self.pageHost) {
                     (NSApp.delegate as? AppDelegate)?.showLibrary(.captures)
                 }
             }
         }
-        webCard.addSubview(overlay, positioned: .above, relativeTo: nil)
+        pageHost.addSubview(overlay, positioned: .above, relativeTo: nil)
         captureOverlay = overlay
-        window?.makeFirstResponder(overlay)
+        if let overlayWindow {
+            overlayWindow.takeKey()
+            overlayWindow.makeFirstResponder(overlay)
+        } else {
+            window?.makeFirstResponder(overlay)
+        }
     }
 
     // MARK: Find in page
@@ -478,7 +546,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard shownTab != nil else { return }
         findHost.isHidden = false
         root.needsLayout = true
-        window?.makeFirstResponder(findHost)
+        if let overlayWindow {
+            overlayWindow.takeKey()  // the find field is in the overlay window and must be key to type
+            overlayWindow.makeFirstResponder(findHost)
+        } else {
+            window?.makeFirstResponder(findHost)
+        }
         findModel.focusToken += 1
     }
 
@@ -487,8 +560,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         shownTab?.find(findModel.text, forward: forward, findNext: true)
     }
 
+    /// Chrome style: gives key back from the overlay window to the page.
+    private func releaseOverlayKey() {
+        guard let overlayWindow else { return }
+        overlayWindow.releaseKey()
+        shownTab?.focusPage()
+    }
+
     func closeFind() {
         findHost.isHidden = true
+        overlayWindow?.releaseKey()
         shownTab?.stopFinding()
         shownTab?.focusPage()
     }
@@ -593,7 +674,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// A short centered message at the bottom of the page ("Link copied").
-    func showToast(_ message: String) { MessageToast.show(message, in: webCard) }
+    func showToast(_ message: String) { MessageToast.show(message, in: pageHost) }
 
     func toggleSidebar() {
         edgeReveal = EdgeReveal(panelWidth: 250)
@@ -762,6 +843,9 @@ final class RootView: NSView {
     var sidebar: NSView?
     var webCard: NSView?
     var findBar: NSView?
+    /// Chrome style: the overlay window's root, which hosts the floating sidebar panel while it is revealed (page
+    /// windows would otherwise cover it).
+    var overlayRoot: NSView?
     /// The toggle that stays on screen while the sidebar is collapsed. While it is open, the
     /// sidebar's own toolbar row carries the same button, in line with back/forward/reload.
     var sidebarToggle: NSView?
@@ -775,15 +859,19 @@ final class RootView: NSView {
     /// Draws stand-in traffic lights inside the floating panel (the real ones can't be moved off their spot).
     private func showPanelLights(in panel: NSRect, alpha: Double) {
         guard side == .left else { return }
+        let host: NSView = sidebar?.superview ?? self  // the panel's parent: this view, or the overlay
         if panelLights == nil {
             let lights = PanelLights()
-            addSubview(lights, positioned: .above, relativeTo: sidebar)
+            host.addSubview(lights, positioned: .above, relativeTo: sidebar)
             panelLights = lights
         }
         guard let lights = panelLights else { return }
-        if lights.superview === self, let sidebar, (subviews.firstIndex(of: lights) ?? 0) < (subviews.firstIndex(of: sidebar) ?? 0) {
+        if lights.superview !== host {
             lights.removeFromSuperview()
-            addSubview(lights, positioned: .above, relativeTo: sidebar)
+            host.addSubview(lights, positioned: .above, relativeTo: sidebar)
+        } else if let sidebar, (host.subviews.firstIndex(of: lights) ?? 0) < (host.subviews.firstIndex(of: sidebar) ?? 0) {
+            lights.removeFromSuperview()
+            host.addSubview(lights, positioned: .above, relativeTo: sidebar)
         }
         lights.isHidden = false
         lights.alphaValue = alpha
@@ -990,6 +1078,7 @@ final class RootView: NSView {
 
         // Edge-reveal panel: shown when sidebar is collapsed and revealProgress > 0.
         if rp > 0 && sidebarCollapsed {
+            moveSidebarPanel(toOverlay: true)
             // A floating panel over the page, 16pt from the window's top, bottom and sidebar edge.
             var panelFrame = frames(progress: rp).sidebar.insetBy(dx: 0, dy: Self.panelInset)
             panelFrame.origin.x += (side == .left ? Self.panelInset : -Self.panelInset) * rp
@@ -1008,8 +1097,9 @@ final class RootView: NSView {
 
             // Z-order: move sidebar above findBar and below sidebarToggle
             // Only reorder when the order actually needs to change
-            reorderSubviewsForReveal()
+            if overlayRoot == nil { reorderSubviewsForReveal() }
         } else if pinningFromReveal {
+            moveSidebarPanel(toOverlay: true)
             // During pinFromReveal: sidebar stays at its edge, alpha=1, no shadow/corner/background
             sidebar?.frame = frames(progress: 1).sidebar
             sidebar?.isHidden = false
@@ -1023,8 +1113,9 @@ final class RootView: NSView {
             panelBackground?.isHidden = true
 
             // Z-order: sidebar above findBar, below toggle
-            reorderSubviewsForReveal()
+            if overlayRoot == nil { reorderSubviewsForReveal() }
         } else {
+            moveSidebarPanel(toOverlay: false)
             // Normal sidebar layout.
             sidebar?.layer?.shadowColor = nil
             sidebar?.layer?.shadowOpacity = 0
@@ -1070,6 +1161,23 @@ final class RootView: NSView {
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
+        }
+    }
+
+    /// Chrome style: the revealed floating panel (sidebar, its background and stand-in lights) lives in the overlay window
+    /// so it is drawn over the page windows; the docked sidebar lives in this view. No-op in Alloy style.
+    private func moveSidebarPanel(toOverlay: Bool) {
+        guard let overlay = overlayRoot, let sidebar, let panel = panelBackground else { return }
+        if toOverlay {
+            for view in [panel, sidebar] where view.superview !== overlay {
+                view.removeFromSuperview()
+                overlay.addSubview(view)
+            }
+        } else if sidebar.superview !== self {
+            sidebar.removeFromSuperview()
+            if let webCard { addSubview(sidebar, positioned: .below, relativeTo: webCard) } else { addSubview(sidebar) }
+            panel.removeFromSuperview()
+            addSubview(panel, positioned: .above, relativeTo: sidebar)
         }
     }
 
@@ -1206,3 +1314,47 @@ final class PanelLights: NSView {
     @objc private func minimizeWindow() { window?.performMiniaturize(nil) }
     @objc private func zoomWindow() { window?.performZoom(nil) }
 }
+
+#if DEBUG
+/// What the "overlays" smoke scenario inspects (SmokeScenario.swift).
+extension MainWindowController {
+    /// Whether the overlay window is above the tab's page window (Alloy has no page window: always true).
+    func smokeOverlayAbovePage() -> Bool {
+        guard usesOverlay, let overlay = overlayWindow, let page = shownTab?.pageWindow else { return true }
+        let ordered = NSApp.orderedWindows  // front to back
+        guard let o = ordered.firstIndex(of: overlay), let p = ordered.firstIndex(of: page) else { return false }
+        return o < p
+    }
+
+    func smokeFindVisible() -> Bool { !findHost.isHidden && findHost.window != nil }
+
+    /// "overlay", "root" or "webCard": where a toast shown now is hosted.
+    func smokeToastHost() -> String {
+        showToast("Smoke")
+        if cardMirror.subviews.contains(where: { $0 is MessageToast }) { return "overlay" }
+        if webCard.subviews.contains(where: { $0 is MessageToast }) { return "webCard" }
+        return "root"
+    }
+
+    func smokeForceReveal(_ visible: Bool) {
+        root.setRevealVisible(visible, animated: false)
+        root.layoutSubtreeIfNeeded()
+    }
+
+    /// The floating panel is drawn over the page: in the overlay window, which is above the page window.
+    func smokeRevealPanelAbovePage() -> Bool {
+        guard usesOverlay else { return true }
+        return root.sidebar?.window === overlayWindow && smokeOverlayAbovePage()
+    }
+
+    /// Whether the overlay would take the mouse at the page centre / the find bar centre (Alloy: page 0, find bar 1 when visible).
+    func smokeOverlayAccepts(findBar: Bool) -> Bool {
+        let point = findBar ? CGPoint(x: findHost.frame.midX, y: findHost.frame.midY)
+                            : CGPoint(x: webCard.frame.midX, y: webCard.frame.midY)
+        guard let overlay = overlayWindow else { return findBar && smokeFindVisible() }
+        return overlayAcceptsMouse(at: point, interactiveFrames: overlay.currentInteractiveFrames())
+    }
+
+    func smokeToggleSidebar() { toggleSidebar() }
+}
+#endif
