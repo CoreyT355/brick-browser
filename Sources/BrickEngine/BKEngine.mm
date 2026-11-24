@@ -1525,7 +1525,10 @@ static NSHashTable<NSWindow *> *gPageWindows;
   NSWindow *page = _pageWindow;
   if (!page) return;
   NSWindow *host = _view.window;
-  if (!host) {
+  // A host that isn't on screen may be closing (its views are torn down after it orders out): attaching a child
+  // window to it then aborts with "Cannot form weak reference". The page would be hidden anyway; the run-loop
+  // backstop re-attaches it once the host is shown again (or comes back from the Dock).
+  if (!host || !host.isVisible) {
     if (page.parentWindow) [page.parentWindow removeChildWindow:page];
     [page orderOut:nil];
     [self bk_logPageFrame:_loggedFrame visible:0 parent:0];

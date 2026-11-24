@@ -667,18 +667,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private static let gestureDebug = UserDefaults.standard.bool(forKey: "BrickGestureDebug")
+
     private func handleGesture(_ event: NSEvent) {
         // Chrome style: the event may come from a page window (key while a page has focus) or from the overlay
         // window that holds the revealed sidebar when it is collapsed. Both are child windows of this one.
+        if Self.gestureDebug, event.type == .scrollWheel, window == nil || Self.screenLocation(of: event) == nil {
+            NSLog("[gesture] dropped early: window=%d location=%d", window == nil ? 0 : 1, Self.screenLocation(of: event) == nil ? 0 : 1)
+        }
         guard let window, let screenPoint = Self.screenLocation(of: event) else { return }
         let number = event.window?.windowNumber ?? NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
         var owner = NSApp.window(withWindowNumber: number)
         while let w = owner, w !== window { owner = w.parent }
-        guard owner === window else { return }
         let sidebarEdge = (sidebarVisible || root.revealProgress > 0.5) ? root.sidebarWidth : 0
         let point = window.convertPoint(fromScreen: screenPoint)
         // Distance from the sidebar's side of the window, so both sides share one comparison.
         let x = CGFloat(edgeDistance(pointerX: Double(point.x), boundsWidth: Double(root.bounds.width), side: root.side))
+        // `defaults write dev.brick.Brick BrickGestureDebug -bool YES`, then `log stream --process Brick`.
+        if Self.gestureDebug, event.type == .scrollWheel {
+            let source = event.window.map { w -> String in
+                if w === window { return "main" }
+                if w === overlayWindow { return "overlay" }
+                return BKTab.isPageWindow(w) ? "page(parent=\(w.parent === window ? "main" : (w.parent == nil ? "nil" : "other")))" : String(describing: type(of: w))
+            } ?? "nil"
+            NSLog("[gesture] src=%@ owned=%d x=%.0f edge=%.0f visible=%d phase=%lu momentum=%lu precise=%d dx=%.1f dy=%.1f",
+                  source, owner === window ? 1 : 0, Double(x), Double(sidebarEdge), sidebarVisible ? 1 : 0, event.phase.rawValue,
+                  event.momentumPhase.rawValue, event.hasPreciseScrollingDeltas ? 1 : 0, Double(event.scrollingDeltaX), Double(event.scrollingDeltaY))
+        }
+        guard owner === window else { return }
         switch event.type {
         case .swipe:
             // Swipe between pages (System Settings → Trackpad), over the page: left = forward, right = back.
@@ -1454,6 +1470,15 @@ extension MainWindowController {
         let screen = window.convertPoint(toScreen: NSPoint(x: x, y: content.bounds.height / 2))
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let cgPoint = CGPoint(x: screen.x, y: primary - screen.y)
+        // The window the window server delivers to: the frontmost of ours under the point that takes mouse events.
+        var routed = 0
+        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for w in info {
+            guard let n = w[kCGWindowNumber as String] as? Int, let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(cgPoint),
+                  let ours = NSApp.window(withWindowNumber: n), !ours.ignoresMouseEvents else { continue }
+            routed = n; break
+        }
         // phase: 1 began, 2 changed, 4 ended
         for (i, phase) in [1, 2, 2, 2, 2, 4].enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.02) {
@@ -1462,6 +1487,7 @@ extension MainWindowController {
                 e.location = cgPoint
                 e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+                e.setIntegerValueField(CGEventField(rawValue: 51)!, value: Int64(routed))  // the window it is delivered to
                 if let ns = NSEvent(cgEvent: e) { NSApp.postEvent(ns, atStart: false) }
             }
         }
