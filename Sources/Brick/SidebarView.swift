@@ -17,6 +17,7 @@ struct SidebarView: View {
     @State private var editingSpaceID: UUID?
     @State private var renameText = ""
     @State private var hoveringHeader = false
+    @State private var deletingSpaceID: UUID?
     @StateObject private var extensions = SidebarExtensions()
 
     enum RenameTarget: Identifiable {
@@ -39,6 +40,16 @@ struct SidebarView: View {
                 if let id = editingSpaceID {
                     SpaceEditorView(store: store, spaceID: id) { editingSpaceID = nil }
                 }
+            }
+            .alert(deleteSpaceTitle, isPresented: Binding(get: { deletingSpaceID != nil },
+                                                          set: { if !$0 { deletingSpaceID = nil } })) {
+                Button("Delete Space", role: .destructive) {
+                    if let id = deletingSpaceID { store.deleteSpace(id) }
+                    deletingSpaceID = nil
+                }
+                Button("Cancel", role: .cancel) { deletingSpaceID = nil }
+            } message: {
+                Text("Its pinned tabs, folders and Today tabs are closed and removed. This can't be undone.")
             }
             .onChange(of: store.folderToRename) { _, id in
                 guard let id else { return }
@@ -108,8 +119,44 @@ struct SidebarView: View {
                         }
                 }
             }
+            // Right-click on empty sidebar space: the space's menu. Rows keep their own menus (the innermost wins).
+            .contentShape(Rectangle())
+            .contextMenu { spaceMenu(space.id) }
         }
         .padding(.horizontal, 10)
+    }
+
+    private var deleteSpaceTitle: String {
+        let name = deletingSpaceID.flatMap { id in store.state.spaces.first { $0.id == id }?.name } ?? "Space"
+        return "Delete “\(name)”?"
+    }
+
+    /// The right-click menu for a space: on its name, on empty sidebar space and on its icon in the footer.
+    /// Actions that work on the current space (New Tab, New Folder, Clear Today) switch to that space first.
+    @ViewBuilder
+    private func spaceMenu(_ id: UUID) -> some View {
+        if !store.isPrivate {
+            let index = store.state.spaces.firstIndex { $0.id == id }
+            let target = index.map { store.state.spaces[$0] }
+            let showIn = { (action: @escaping () -> Void) in
+                if let index, id != space.id {
+                    session.selectSpace(at: index)
+                    DispatchQueue.main.async { action() }  // the space changes on the next turn
+                } else {
+                    action()
+                }
+            }
+            Button("New Tab") { showIn { openCommandBar(false) } }
+            Button("New Folder") { showIn { _ = session.newFolder() } }
+            Button("Clear Today") { showIn { session.clearToday() } }
+                .disabled(target?.today.isEmpty ?? true)
+            Divider()
+            Button("Edit Space…") { editingSpaceID = id }
+            Button("New Space") { session.newSpace() }
+            Divider()
+            Button("Delete Space…", role: .destructive) { deletingSpaceID = id }
+                .disabled(store.state.spaces.count < 2)
+        }
     }
 
     private var toolbar: some View {
@@ -217,15 +264,7 @@ struct SidebarView: View {
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
         .onTapGesture(count: 2) { if !store.isPrivate { editingSpaceID = space.id } }
-        .contextMenu {
-            if !store.isPrivate {
-                Button("Edit Space…") { editingSpaceID = space.id }
-                Button("New Folder") { session.newFolder() }
-                Divider()
-                Button("Delete Space", role: .destructive) { store.deleteSpace(space.id) }
-                    .disabled(store.state.spaces.count < 2)
-            }
-        }
+        .contextMenu { spaceMenu(space.id) }
         .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
     }
 
@@ -274,7 +313,7 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .hoverHighlight(radius: 12)
                 .help("\(s.name)  ⌃\(i + 1)")
-                .contextMenu { Button("Edit Space…") { editingSpaceID = s.id } }
+                .contextMenu { spaceMenu(s.id) }
                 .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
             Spacer()
