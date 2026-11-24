@@ -13,7 +13,7 @@ Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT3
 
 ## Architecture
 
-The architecture follows the Arc teardown in [docs/arc-teardown.md](docs/arc-teardown.md):
+Brick is built in layers, much like Arc: a Swift shell, a narrow engine API, and Chromium underneath.
 
 | Layer | Path | Role |
 |---|---|---|
@@ -146,7 +146,7 @@ IndexedDB; deleting a profile does). **History > Clear History…** removes hist
 
 ## Disclaimer, credits and licenses
 
-Brick is free software under the GPLv3 ([LICENSE](LICENSE)). It is provided **as is, without warranty
+Copyright (C) 2026 Corey Tess. Brick is free software under the GPLv3 ([LICENSE](LICENSE)). It is provided **as is, without warranty
 or support**. A browser is a security-sensitive program and Brick's security updates are best-effort;
 use it accordingly. It is not affiliated with or endorsed by Google, the Chromium project or The
 Browser Company (Arc); those names are used only to describe compatibility.

@@ -2,7 +2,7 @@
 //
 // Brick: a Swift/AppKit browser shell on top of CEF (Chromium Embedded Framework).
 //
-// Layers (mirrors the architecture in docs/arc-teardown.md):
+// Layers:
 //   Brick        - Swift app: sidebar tree, spaces, command bar, windows, shield UI
 //   BrickEngine  - ObjC++ facade over CEF (our "ADK"); pure-ObjC public header
 //   CEFWrapper   - CEF's libcef_dll_wrapper C++ sources, built straight from the
