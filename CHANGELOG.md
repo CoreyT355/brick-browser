@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each published build of Brick. Builds are numbered by commit count and released on
+What changed in each published build of Brick. Brick is in **beta** until 1.0. Builds are numbered by commit count and released on
 [GitHub](https://github.com/CoreyT355/brick-browser/releases) as `v<version>-build.<build>`; Brick › About Brick
 shows the version, build and commit you're running.
 
@@ -11,6 +11,10 @@ Unreleased into the new build's section, and the GitHub release takes its notes 
 Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
+
+### Changed
+- Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are published as
+  pre-releases titled "Brick 0.1.0 beta (build)".
 
 ## Build 112 — 0.1.0 — 2026-11-24
 

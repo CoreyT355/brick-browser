@@ -22,6 +22,9 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- Shown after the version ("0.1.0 beta") in About Brick and release titles. Empty or removed at 1.0. -->
+	<key>BrickReleaseChannel</key>
+	<string>beta</string>
 	<key>BrickReleasesURL</key>
 	<string>https://github.com/CoreyT355/brick-browser/releases</string>
 	<key>LSMinimumSystemVersion</key>

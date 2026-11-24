@@ -7,6 +7,8 @@ Embedded Framework).
 
 ## Install
 
+Brick is in **beta** until 1.0: expect rough edges, and keep another browser around. Releases are marked as pre-releases.
+
 Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page (the repository is private for now, so you need access to it), open it and drag Brick to Applications. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
 
 ## Architecture
@@ -213,10 +215,10 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 7. Publish on GitHub: push, then create a release tagged with the version and build, attaching the DMG, with the build's changelog section as its notes (GPLv3: the source for each published DMG must stay available, which the tag does):
 
    ```bash
-   B=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" CFBundleVersion); C=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" BrickCommit); V=$(defaults read "$PWD/build/Brick.app/Contents/Info.plist" CFBundleShortVersionString); scripts/changelog-release.sh notes "$B" > build/notes.md && gh release create "v$V-build.$B" build/Brick.dmg --target "$(git rev-parse "$C")" --title "Brick $V ($B)" --notes-file build/notes.md
+   P="$PWD/build/Brick.app/Contents/Info.plist"; B=$(defaults read "$P" CFBundleVersion); C=$(defaults read "$P" BrickCommit); V=$(defaults read "$P" CFBundleShortVersionString); CH=$(defaults read "$P" BrickReleaseChannel 2>/dev/null); scripts/changelog-release.sh notes "$B" > build/notes.md && gh release create "v$V-build.$B" build/Brick.dmg --target "$(git rev-parse "$C")" --title "Brick $V${CH:+ $CH} ($B)" --notes-file build/notes.md ${CH:+--prerelease}
    ```
 
-   The tag is `v<version>-build.<build>` on the commit the DMG was built from (GitHub needs its full hash). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
+   While `BrickReleaseChannel` in `Resources/Info.plist` is `beta`, the title says beta and the release is marked as a pre-release; empty that key at 1.0. The tag is `v<version>-build.<build>` on the commit the DMG was built from (GitHub needs its full hash). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
 
 ## Known gaps / next steps
 

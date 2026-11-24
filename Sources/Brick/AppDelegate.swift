@@ -286,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            build: info?["CFBundleVersion"] as? String,
                                            commit: info?["BrickCommit"] as? String,
                                            buildDate: info?["BrickBuildDate"] as? String,
+                                           channel: info?["BrickReleaseChannel"] as? String,
                                            cefVersion: BKEngine.cefVersion())
         let text = """
         \(versionLine)
@@ -301,7 +302,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let credits = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
         ])
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        // The panel's own "Version 0.1.0 beta (112)" line under the name.
+        let version = displayVersion(info?["CFBundleShortVersionString"] as? String,
+                                     channel: info?["BrickReleaseChannel"] as? String)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationVersion: version])
     }
     @objc func checkForUpdates(_ sender: Any?) {
         if let url = releasesURL(from: Bundle.main.infoDictionary ?? [:]) {

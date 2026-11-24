@@ -21,13 +21,21 @@ func releasesURL(from info: [String: Any]) -> URL? {
     return url
 }
 
+/// "0.1.0 beta" while Brick is in beta (Info.plist BrickReleaseChannel), else just the version.
+func displayVersion(_ appVersion: String?, channel: String?) -> String {
+    let version = appVersion ?? "unknown"
+    guard let channel = channel?.trimmingCharacters(in: .whitespaces), !channel.isEmpty else { return version }
+    return "\(version) \(channel)"
+}
+
 /// The first line of the About credits, e.g.
-/// "Brick 0.1.0 (1) · 076d197 · Nov 24, 2026 at 12:19 · CEF 158.0.3 · Chromium 158.0.8127.18".
+/// "Brick 0.1.0 beta (112) · 398037e · Nov 24, 2026 at 12:19 · CEF 158.0.3 · Chromium 158.0.8127.18".
 /// `commit` and `buildDate` (ISO 8601) are stamped by scripts/bundle.sh; either is left out when missing, and a
-/// date that doesn't parse is shown as given.
+/// date that doesn't parse is shown as given. `channel` ("beta", from Info.plist BrickReleaseChannel) follows the
+/// version; none for a final release.
 func aboutVersionLine(appVersion: String?, build: String?, commit: String? = nil, buildDate: String? = nil,
-                      cefVersion: String, timeZone: TimeZone = .current) -> String {
-    var line = "Brick \(appVersion ?? "unknown")"
+                      channel: String? = nil, cefVersion: String, timeZone: TimeZone = .current) -> String {
+    var line = "Brick \(displayVersion(appVersion, channel: channel))"
     if let build { line += " (\(build))" }
     if let commit, !commit.isEmpty { line += " · \(commit)" }
     if let buildDate, !buildDate.isEmpty {
