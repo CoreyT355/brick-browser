@@ -587,6 +587,25 @@ class BKPopupClient : public BKBaseClient,
 
 #pragma mark - BKClient (one per tab)
 
+/// Chrome's own tab, window, history and navigation commands, by id (ids are version-specific, so they are looked
+/// up once by name). Brick owns these; Chrome style blocks them in the key handler and hides them from Chrome's menus.
+static const std::map<int, std::string> &BKBlockedChromeCommands() {
+  static std::map<int, std::string> blocked;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    static const char *const names[] = {
+        "IDC_NEW_TAB", "IDC_NEW_WINDOW", "IDC_NEW_INCOGNITO_WINDOW", "IDC_CLOSE_TAB", "IDC_CLOSE_WINDOW",
+        "IDC_RESTORE_TAB", "IDC_SELECT_NEXT_TAB", "IDC_SELECT_PREVIOUS_TAB", "IDC_SHOW_HISTORY",
+        "IDC_SHOW_DOWNLOADS", "IDC_SHOW_BOOKMARK_MANAGER", "IDC_OPTIONS", "IDC_FOCUS_LOCATION",
+        "IDC_FOCUS_SEARCH", "IDC_CONTENT_CONTEXT_OPENLINKNEWTAB", "IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW"};
+    for (const char *name : names) {
+      int id = cef_id_for_command_id_name(name);
+      if (id >= 0) blocked[id] = name;
+    }
+  });
+  return blocked;
+}
+
 class BKClient : public BKBaseClient,
                  public CefDisplayHandler,
                  public CefLifeSpanHandler,
@@ -612,22 +631,21 @@ class BKClient : public BKBaseClient,
     return false;
   }
 
+  // Chrome style shows no buttons or page-action icons of its own; the extensions container is not one of the
+  // hideable buttons, so extension buttons and the Extensions menu stay.
+  bool IsChromeToolbarButtonVisible(cef_chrome_toolbar_button_type_t) override { return false; }
+  bool IsChromePageActionIconVisible(cef_chrome_page_action_icon_type_t) override { return false; }
+  bool IsChromeAppMenuItemVisible(CefRefPtr<CefBrowser>, int command_id) override {
+    return BKBlockedChromeCommands().find(command_id) == BKBlockedChromeCommands().end();
+  }
+
   // CefCommandHandler (Chrome style): Brick owns tabs, windows, history and navigation chrome, so Chrome's
   // own commands for those do nothing. Page-level commands (copy, paste, find, zoom, ...) fall through.
   bool OnChromeCommand(CefRefPtr<CefBrowser>, int command_id, cef_window_open_disposition_t) override {
-    static const char *const blockedNames[] = {
-        "IDC_NEW_TAB", "IDC_NEW_WINDOW", "IDC_NEW_INCOGNITO_WINDOW", "IDC_CLOSE_TAB", "IDC_CLOSE_WINDOW",
-        "IDC_RESTORE_TAB", "IDC_SELECT_NEXT_TAB", "IDC_SELECT_PREVIOUS_TAB", "IDC_SHOW_HISTORY",
-        "IDC_SHOW_DOWNLOADS", "IDC_SHOW_BOOKMARK_MANAGER", "IDC_OPTIONS", "IDC_FOCUS_LOCATION",
-        "IDC_FOCUS_SEARCH", "IDC_CONTENT_CONTEXT_OPENLINKNEWTAB", "IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW"};
-    static std::map<int, std::string> blocked;  // id -> name, looked up once (ids are version-specific)
+    const std::map<int, std::string> &blocked = BKBlockedChromeCommands();
     static int openLinkTab = -1, openLinkWindow = -1;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-      for (const char *name : blockedNames) {
-        int id = cef_id_for_command_id_name(name);
-        if (id >= 0) blocked[id] = name;
-      }
       openLinkTab = cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKNEWTAB");
       openLinkWindow = cef_id_for_command_id_name("IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW");
     });
@@ -783,6 +801,10 @@ class BKClient : public BKBaseClient,
 
 static NSString *gCacheRoot;  // the root cache path; profiles live in <root>/Profiles/<id>
 static BOOL gUsesChromeStyle = NO;
+static BOOL gShowsExtensionsToolbar = YES;
+
++ (BOOL)showsExtensionsToolbar { return gShowsExtensionsToolbar; }
++ (void)setShowsExtensionsToolbar:(BOOL)shows { gShowsExtensionsToolbar = shows; }
 static BOOL gEngineStarted = NO;
 
 + (BOOL)usesChromeStyle { return gUsesChromeStyle; }
@@ -990,12 +1012,13 @@ class BKDevToolsResults : public CefDevToolsMessageObserver {
 /// The Chrome-style browser view's delegate: runtime style, no Chrome toolbar, and the browser hand-over.
 class BKPageBrowserViewDelegate : public CefBrowserViewDelegate {
  public:
-  explicit BKPageBrowserViewDelegate(BKTab *tab) : tab_(tab) {}
+  BKPageBrowserViewDelegate(BKTab *tab, cef_chrome_toolbar_type_t toolbar) : tab_(tab), toolbar_(toolbar) {}
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
-  cef_chrome_toolbar_type_t GetChromeToolbarType(CefRefPtr<CefBrowserView>) override { return CEF_CTT_NONE; }
+  cef_chrome_toolbar_type_t GetChromeToolbarType(CefRefPtr<CefBrowserView>) override { return toolbar_; }
   void OnBrowserCreated(CefRefPtr<CefBrowserView>, CefRefPtr<CefBrowser> browser) override;
  private:
   __weak BKTab *tab_;
+  cef_chrome_toolbar_type_t toolbar_;
   IMPLEMENT_REFCOUNTING(BKPageBrowserViewDelegate);
 };
 
@@ -1037,6 +1060,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
   NSMutableArray *_syncTokens;       // NSNotificationCenter observers
   NSArray<NSView *> *_observedViews;  // the placeholder and its ancestors (frame notifications)
   CFRunLoopObserverRef _syncObserver;
+  NSString *_toolbarKind;
   NSRect _loggedFrame;
   int _loggedVisible;
   NSInteger _loggedParent;
@@ -1076,6 +1100,7 @@ class BKPageWindowDelegate : public CefWindowDelegate {
 }
 
 - (NSWindow *)pageWindow { return _pageWindow; }
+- (NSString *)chromeToolbarKind { return _toolbarKind ?: @"none"; }
 
 - (void)focusPage {
   if (!BKEngine.usesChromeStyle) {
@@ -1127,9 +1152,20 @@ class BKPageWindowDelegate : public CefWindowDelegate {
     _pageCreating = YES;
     CefBrowserSettings browserSettings;
     _client = new BKClient(self);
+    // The slim Chrome toolbar strip is the home of extension buttons and the Extensions menu. The type is fixed at
+    // creation, so changing the setting applies to tabs opened afterwards. BRICK_CHROME_TOOLBAR=location tries the
+    // location-bar-less variant.
+    cef_chrome_toolbar_type_t toolbar = CEF_CTT_NONE;
+    _toolbarKind = @"none";
+    if (BKEngine.showsExtensionsToolbar) {
+      const char *kind = getenv("BRICK_CHROME_TOOLBAR");
+      BOOL location = kind && strcmp(kind, "location") == 0;
+      toolbar = location ? CEF_CTT_LOCATION : CEF_CTT_NORMAL;
+      _toolbarKind = location ? @"location" : @"normal";
+    }
     CefRefPtr<CefBrowserView> browserView = CefBrowserView::CreateBrowserView(
         _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true), [_profile bk_context],
-        new BKPageBrowserViewDelegate(self));
+        new BKPageBrowserViewDelegate(self, toolbar));
     CefWindow::CreateTopLevelWindow(new BKPageWindowDelegate(self, browserView));
   }
   [self bk_startPageSync];

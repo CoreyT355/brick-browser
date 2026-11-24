@@ -1,3 +1,4 @@
+import BrickEngine
 import Foundation
 
 /// Every user preference, persisted in UserDefaults under "settings.*".
@@ -33,6 +34,15 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(sidebarSide.rawValue, forKey: "settings.sidebarSide") }
     }
 
+    /// Chrome style: show Chrome's slim toolbar strip above pages, which carries extension buttons. Applies to tabs
+    /// opened after the change.
+    @Published var showExtensionsToolbar: Bool {
+        didSet {
+            defaults.set(showExtensionsToolbar, forKey: "settings.showExtensionsToolbar")
+            BKEngine.showsExtensionsToolbar = showExtensionsToolbar
+        }
+    }
+
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -43,5 +53,7 @@ final class BrickSettings: ObservableObject {
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
+        showExtensionsToolbar = defaults.object(forKey: "settings.showExtensionsToolbar") as? Bool ?? true
+        BKEngine.showsExtensionsToolbar = showExtensionsToolbar
     }
 }

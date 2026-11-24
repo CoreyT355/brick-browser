@@ -236,3 +236,15 @@ shows a real Web Store extension is accepted and its worker runs, not that its f
 Verdict is unchanged. The new evidence strengthens the case (service workers, the ad blocker and full screen
 all work) and adds three costs to the migration estimate: per-profile extension installs, the host window
 losing main status when the page has focus, and the `Profiles/` directory requirement for profile windows.
+
+## Extensions toolbar choice
+
+Handoff 50 shows Chrome's toolbar strip in Chrome style so extension buttons and the Extensions menu are reachable.
+`CEF_CTT_NORMAL` is the default because it is the variant the maintainer observed in the spike (extension button and
+puzzle-piece menu both present, above). Brick hides every toolbar button CEF allows hiding and every page-action icon
+(`IsChromeToolbarButtonVisible` / `IsChromePageActionIconVisible` return false) and the Chrome app-menu items for
+commands Brick owns. The extensions container is not a hideable button, so it stays.
+
+`CEF_CTT_LOCATION` has not been compared by eye yet: launch Brick with `BRICK_CHROME_STYLE=1 BRICK_CHROME_TOOLBAR=location`
+(throwaway `BRICK_SUPPORT_DIR`) and a test extension to see whether it shows the extension button with less other UI.
+If it does, make it the default in `BKEngine.mm` (`bk_activateChromeStyle`).

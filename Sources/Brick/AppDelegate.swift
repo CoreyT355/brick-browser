@@ -165,6 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("Check for Updates", "arrow.down.circle") { [self] in checkForUpdates(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
         ]
+        if BKEngine.usesChromeStyle {
+            list.append(action("Manage Extensions", "puzzlepiece.extension") { [self] in manageExtensions(nil) })
+            list.append(action("Chrome Web Store", "bag") { [self] in openChromeWebStore(nil) })
+        }
         for (i, space) in store.state.spaces.enumerated() {
             list.append(action("Switch to \(space.name)", "square.stack", i < 9 ? "⌃\(i + 1)" : nil) { [self] in
                 session?.selectSpace(at: i)
@@ -306,6 +310,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
+    @objc func manageExtensions(_ sender: Any?) { session?.openTab("chrome://extensions") }
+    @objc func openChromeWebStore(_ sender: Any?) { session?.openTab("https://chromewebstore.google.com/") }
+
+    /// The Extensions menu needs the Chrome-style engine.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(manageExtensions(_:)) || item.action == #selector(openChromeWebStore(_:)) {
+            return BKEngine.usesChromeStyle
+        }
+        return true
+    }
     @objc func selectSpace(_ sender: NSMenuItem) { session?.selectSpace(at: sender.tag) }
 
     private func adjustZoom(_ delta: Double) {
@@ -410,6 +424,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mi.tag = i
             return mi
         })
+        let extensionItems = [
+            item("Manage Extensions…", #selector(manageExtensions(_:)), "", target: self),
+            item("Chrome Web Store", #selector(openChromeWebStore(_:)), "", target: self),
+        ]
+        if !BKEngine.usesChromeStyle { extensionItems.forEach { $0.toolTip = "Extensions need the Chrome-style engine" } }
+        submenu("Extensions", extensionItems)
         submenu("Spaces", [
             item("Next Space", #selector(nextSpace), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option], target: self),
             item("Previous Space", #selector(previousSpace), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option], target: self),

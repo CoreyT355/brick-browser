@@ -98,6 +98,22 @@ struct SettingsView: View {
             Toggle("Automatic Picture in Picture", isOn: $settings.autoPictureInPicture)
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
                 .font(.caption).foregroundStyle(.secondary)
+            Section("Extensions") {
+                if BKEngine.usesChromeStyle {
+                    Toggle("Show extension buttons above pages", isOn: $settings.showExtensionsToolbar)
+                    Text("Applies to tabs opened after you change it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Manage Extensions…") { (NSApp.delegate as? AppDelegate)?.manageExtensions(nil) }
+                        Button("Chrome Web Store") { (NSApp.delegate as? AppDelegate)?.openChromeWebStore(nil) }
+                    }
+                    Text("Extensions are installed per profile and don't run in private windows.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Extensions need the Chrome-style engine.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
     }

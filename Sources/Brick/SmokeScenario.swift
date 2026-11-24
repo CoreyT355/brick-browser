@@ -20,6 +20,7 @@ enum SmokeScenario {
             case "focus": focus(delegate)
             case "overlays": overlays(delegate)
             case "split": split(delegate)
+            case "extensions": extensions(delegate)
             case "peek": peek(delegate)
             case "little": little(delegate)
             default:
@@ -153,6 +154,53 @@ enum SmokeScenario {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// "Manage Extensions…" opens chrome://extensions (Chrome style), and the toolbar setting decides the strip above pages.
+    @MainActor private static func extensions(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let settings = BrickSettings.shared
+        let original = settings.showExtensionsToolbar
+        settings.showExtensionsToolbar = true
+        func secondTab() {
+            settings.showExtensionsToolbar = false
+            openAndWait(target, "https://example.org/") { _, tab in
+                log("toolbar=\(tab.chromeToolbarKind)")
+                settings.showExtensionsToolbar = original
+                log("done")
+                finish()
+            }
+        }
+        if BKEngine.usesChromeStyle {
+            delegate.manageExtensions(nil)
+            var waited = 0.0
+            var found: (UUID, BKTab)?
+            poll(every: 0.1, until: {
+                waited += 0.1
+                guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
+                found = (id, t)
+                let live = target.store.live[id]
+                return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
+            }) {
+                guard let (id, tab) = found else { log("no tab"); finish(); return }
+                after(1.5) {
+                    tab.evaluate(withUserGesture: "document.title = 'em' + (!!document.querySelector('extensions-manager'))")
+                    after(0.8) {
+                        let url = target.store.live[id]?.url ?? ""
+                        let manager = target.store.live[id]?.title == "emtrue"
+                        log("extensions page=\(url.hasPrefix("chrome://extensions") && manager ? 1 : 0)")
+                        log("toolbar=\(tab.chromeToolbarKind)")
+                        secondTab()
+                    }
+                }
+            }
+        } else {
+            log("extensions page=0")  // the menu item is disabled without the Chrome-style engine
+            openAndWait(target, "https://example.com/") { _, tab in
+                log("toolbar=\(tab.chromeToolbarKind)")
+                secondTab()
             }
         }
     }

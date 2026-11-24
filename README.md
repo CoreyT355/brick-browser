@@ -77,6 +77,15 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 - **Query-parameter stripping:** `$removeparam` filters remove tracking parameters from requests before they are sent, using uBlock's own logic.
 - **Not implemented yet:** HTML filtering and response-header filtering. See docs/html-filtering-feasibility.md.
 
+## Extensions
+
+With the Chrome-style engine (opt-in for now: launch with `BRICK_CHROME_STYLE=1`; it becomes the default in the last migration phase), Brick runs Chrome extensions.
+
+- **Installing:** Extensions > Chrome Web Store opens the store in a tab, and Extensions > Manage Extensions… opens `chrome://extensions` (also in the command bar). Load unpacked extensions from there too.
+- **Using them:** extension buttons and the puzzle-piece menu appear in a slim Chrome toolbar strip above each page. Settings > General > Extensions hides the strip for tabs opened afterwards.
+- **Profiles and private windows:** extensions are installed per profile (each space with its own profile has its own set) and don't run in private windows.
+- Brick's built-in ad blocker keeps working alongside content-blocking extensions.
+
 ## Privacy
 
 Brick has no accounts, analytics, telemetry or crash reporting. Everything is stored locally in
@@ -158,4 +167,4 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 ## Known gaps / next steps
 
 - **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
-- **Chrome extensions:** not supported; CEF's Alloy runtime, which Brick needs for embedded views, cannot load them (see docs/extensions-feasibility.md).
+- **Chrome extensions:** need the Chrome-style engine (opt-in with `BRICK_CHROME_STYLE=1` until it becomes the default); the classic engine cannot load them (see docs/chrome-style-feasibility.md).

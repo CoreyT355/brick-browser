@@ -68,6 +68,9 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 + (BOOL)startWithCachePath:(NSString *)cachePath;
 /// Chrome-style page windows (extensions) instead of embedded Alloy views. Set before +startWithCachePath:; fixed for the process.
 @property (class, nonatomic) BOOL usesChromeStyle;
+/// Chrome style: show Chrome's slim toolbar strip above pages (it carries extension buttons and the Extensions menu).
+/// Applies to tabs created afterwards.
+@property (class, nonatomic) BOOL showsExtensionsToolbar;
 /// Runs the Chromium/AppKit message loop until +quitMessageLoop. Blocks.
 + (void)runMessageLoop;
 + (void)quitMessageLoop;
@@ -132,6 +135,8 @@ FOUNDATION_EXPORT BOOL BKSpikeShouldBlock(NSString *url, NSString *firstParty, N
 @property (nonatomic, readonly, copy) NSString *initialURL;
 /// Chrome style only: the frameless window that shows this tab's page (nil in Alloy style or before activation).
 @property (nonatomic, readonly, nullable) NSWindow *pageWindow;
+/// Chrome style: "none", "normal" or "location", the Chrome toolbar this tab's page was created with.
+@property (nonatomic, readonly, copy) NSString *chromeToolbarKind;
 
 /// Gives the page keyboard focus. Chrome style: the page window becomes key while the Brick window stays main.
 - (void)focusPage;
