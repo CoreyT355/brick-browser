@@ -5,6 +5,12 @@ Today list that auto-archives, a command bar, and a little window for links from
 other apps. It's built as a native Swift/AppKit shell over **CEF** (Chromium
 Embedded Framework).
 
+## Install
+
+Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page (the repository is private for now, so you need access to it), open it and drag Brick to Applications. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
+
+## Architecture
+
 The architecture follows the Arc teardown in [docs/arc-teardown.md](docs/arc-teardown.md):
 
 | Layer | Path | Role |
@@ -40,20 +46,47 @@ SHA-1 and unpacks it to `third_party/cef`. Pass a `cef_version` to pin a build.
 
 To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
+### Smoke tests
+
+`scripts/smoke.sh` launches a separate copy of `build/Brick.app` with a throwaway data folder under `build/smoke/` (your real profile is never touched), runs a scripted scenario and prints what it checked. Run every scenario for both engines before a release:
+
+```bash
+scripts/smoke.sh all chrome
+```
+
+```bash
+scripts/smoke.sh all alloy
+```
+
+Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `collapsed`, `swipe`, `space-swipe`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done`.
+
 ## Keyboard
 
 | Keys | Action |
 |---|---|
 | ⌘T / ⌘L | Command bar: new tab / edit current URL |
-| ⌘W | Close tab (Today tabs are archived; pinned tabs unload and reset) |
+| ⌘N / ⇧⌘N | New window / new private window |
+| ⌘W / ⇧⌘W | Close tab (Today tabs are archived; pinned tabs unload and reset) / close window |
+| ⇧⌘T | Reopen closed tab |
 | ⌘D | Pin / unpin |
 | ⌘S | Toggle sidebar |
-| ⌃1…9 | Switch Space |
-| ⌥⌘↑ / ⌥⌘↓ | Previous / next tab |
-| ⌘[ ⌘] ⌘R | Back, forward, reload |
-| ⇧⌘C | Copy URL |
+| ⌃1…9 / ⌃⌘N | Switch Space / new Space |
+| ⌥⌘↑ / ⌥⌘↓, ⌃⇥ / ⌃⇧⇥, ⇧⌘] / ⇧⌘[ | Next / previous tab |
+| ⌃⇧= / ⌃⇧- | Add split pane / remove pane |
+| ⌘[ ⌘] ⌘R / ⇧⌘R | Back, forward, reload / hard reload |
+| ⌘+ ⌘- ⌘0 | Zoom in, out, actual size |
+| ⇧⌘C / ⌥⇧⌘C | Copy URL / copy URL as Markdown |
+| ⇧⌘2 | Capture (screenshot) |
+| ⇧⌘L | Library |
 | ⌥⌘I | DevTools |
 | ⌘F / ⌘G / ⇧⌘G | Find in page, next, previous |
+
+## Trackpad and sidebar
+
+- **Two-finger swipe over a page:** back / forward, when the page can't scroll further that way.
+- **Two-finger swipe over the sidebar:** previous / next Space, whether the sidebar is docked or shown from the edge.
+- **Collapsed sidebar (⌘S):** move the pointer to the window's sidebar edge (or just past it) to show the sidebar over the page; it hides again when the pointer leaves. ⌘S while it shows docks it. With the sidebar collapsed, drag the window by any margin around the page.
+- **Favorites** (the tiles above a Space's tabs): right-click a tab › Add to Favorites; right-click a favorite › Remove from Favorites.
 
 ## Browser behavior
 
@@ -87,6 +120,7 @@ Brick runs Chrome extensions. Pages are hosted in frameless Chrome-style windows
 - **Using them:** as in Arc, up to three pinned extensions appear at the end of the address bar in the sidebar, next to an Extensions button (puzzle piece) that opens `chrome://extensions`. Pin or unpin an extension on its Details page there ("Pin to toolbar"). Clicking an extension opens its popup at the top right of the page. Chrome's own toolbar is never shown. Settings > General > Extensions turns the buttons off (for tabs opened afterwards).
 - **Pages extensions open** (welcome pages, `chrome.tabs.create`) become sidebar tabs instead of separate Chrome windows.
 - **Profiles and private windows:** extensions are installed per profile (each space with its own profile has its own set) and don't run in private windows.
+- **Chrome Web Store:** the store's buttons read "Add to Brick", and its "Switch to Chrome?" prompts are hidden.
 - Brick's built-in ad blocker keeps working alongside content-blocking extensions.
 
 ## Privacy
@@ -119,7 +153,8 @@ Built on the [Chromium Embedded Framework](https://bitbucket.org/chromiumembedde
 Chromium. Ad blocking uses [uBlock Origin](https://github.com/gorhill/uBlock)'s engines (GPLv3). Full
 notices ship in the app under `Contents/Resources/Licenses` (`THIRD_PARTY_NOTICES.md`,
 `CEF-LICENSE.txt`, `CEF-CREDITS.html`, `GPLv3.txt`). The GPLv3 requires the complete source to be
-available wherever you distribute a build: keep this repository public alongside any download.
+available to everyone you give a build to. While this repository is private, share builds only with
+people who have access to it; make it public before distributing Brick more widely.
 
 Report security problems as described in [SECURITY.md](SECURITY.md).
 
@@ -156,8 +191,8 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
    scripts/fetch-cef.sh
    ```
 
-3. Rebuild and smoke-test: run `scripts/bundle.sh`, launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
-4. Bump the version in `Resources/Info.plist`: `CFBundleShortVersionString` (user-facing, e.g. 0.1.1) and `CFBundleVersion` (increase by 1 every release).
+3. Rebuild and smoke-test: run `scripts/bundle.sh`, then `scripts/smoke.sh all chrome` and `scripts/smoke.sh all alloy`. Also launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
+4. Bump the user-facing version, `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. 0.1.1), when the release deserves one. The build number is automatic: `scripts/bundle.sh` stamps the commit count as `CFBundleVersion`, plus the commit (`-dirty` with uncommitted changes) and build time, all shown in About.
 5. Release a signed, notarized DMG, then verify it:
 
    ```bash
@@ -165,9 +200,16 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
    spctl -a -vv build/Brick.app
    ```
 
-6. Publish: commit, tag `vX.Y.Z`, push the source and upload `build/Brick.dmg` next to it (GPLv3: the source for each published DMG must stay available). Set `BrickReleasesURL` in `Resources/Info.plist` to the releases page once it exists so Brick > Check for Updates… works.
+6. Publish on GitHub: commit and push, then create a release tagged with the version and build, attaching the DMG (GPLv3: the source for each published DMG must stay available, which the tag does):
+
+   ```bash
+   gh release create v0.1.0-build.106 build/Brick.dmg --target main --title "Brick 0.1.0 (106)" --notes "What changed"
+   ```
+
+   Use the commit the DMG was built from as `--target` (About and `defaults read build/Brick.app/Contents/Info.plist BrickCommit` show it). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
 
 ## Known gaps / next steps
 
 - **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
 - **Classic engine:** keeps working for now, without extensions. `BRICK_CHROME_STYLE=0` / `=1` in the environment overrides the saved engine choice (used by `scripts/smoke.sh`).
+- **Diagnosing trackpad gestures:** `defaults write dev.brick.Brick BrickGestureDebug -bool YES`, relaunch, then `log show --last 5m --predicate 'category == "gesture"'` shows each swipe Brick received and why it was used or ignored. `defaults delete dev.brick.Brick BrickGestureDebug` turns it off.
