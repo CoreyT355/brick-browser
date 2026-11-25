@@ -4,6 +4,21 @@ Brick doesn't store passwords. People who keep theirs in Apple's Passwords app u
 extension for Chrome, so it has to work in Brick. This is a hands-on test: it needs a person at the Mac to install
 the extension and approve the pairing code. Brick never sees a password or code.
 
+## Result (build 126, 2026-11-25): iCloud Passwords can't work in Brick
+
+The extension installs, and clicking its icon opens its popup. The popup then says iCloud Passwords "couldn't connect
+to a helper application on your Mac". Linking Apple's registration file into Brick's own folder (step 7) makes Brick
+start Apple's helper, but macOS kills the helper at once: the system log shows `AMFI: Launch Constraint Violation`,
+and the helper's crash report says `SIGKILL (Code Signature Invalid)`, parent process Brick. Apple only lets browsers
+it recognises start the helper, so no file or setting in Brick can fix it. Use 1Password or Bitwarden in Brick instead
+(their extensions don't need a helper app), and remove the link from step 7 if you made it:
+
+```bash
+rm "$HOME/Library/Application Support/Brick/Chromium/NativeMessagingHosts/com.apple.passwordmanager.json"
+```
+
+The steps below are kept for re-testing on a later macOS.
+
 ## How the extension works, and why it might not work in Brick
 
 The extension doesn't hold passwords. It talks to a helper app built into macOS
@@ -20,7 +35,7 @@ the extension installs but can't reach the helper. Steps 6 and 7 test exactly th
 
 ## Before you start
 
-- Use the current build: `scripts/bundle.sh`, which makes `build/Brick.app`. The copy in /Applications is build 112.
+- Use the current build: `scripts/bundle.sh`, which makes `build/Brick.app`. 
 - Test with a throwaway profile, so your real Brick data isn't touched. Steps 1 and 7 use one under `build/smoke/`.
 - Quit any test copy of Brick before starting another. Your own Brick in /Applications can stay open.
 - The Passwords app needs at least one saved login to fill, for a site with a simple login form. A site you

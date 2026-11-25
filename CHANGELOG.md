@@ -28,6 +28,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are titled
   "Brick 0.1.0 beta (build)".
 
+- Clicking an extension in the sidebar finds Chrome's matching button by name anywhere in Chrome's hidden toolbar,
+  and waits longer for it to appear. When an extension's popup doesn't open, Brick says why in the system log
+  (Console, subsystem dev.brick.Brick, category extensions).
+
 ### Fixed
 - The empty part of the sidebar's top row (between the sidebar button and back/forward/reload) didn't move the window.
 - Collapsing or showing the sidebar while Brick's window was covered or the display was asleep could leave the
@@ -38,7 +42,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ### Security
 - Brick no longer offers to save passwords, payment cards or addresses: Chrome's built-in password manager and
   autofill are off in every profile, and stay off if Chrome's settings page or an extension switches them on. Use
-  a password manager's extension (1Password, Bitwarden, iCloud Passwords).
+  a password manager's extension (1Password, Bitwarden). Apple's iCloud Passwords extension can't work in Brick:
+  macOS lets only browsers Apple recognises start its helper app.
 
 ## Build 112 — 0.1.0 — 2026-11-24
 
