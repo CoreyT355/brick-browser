@@ -880,14 +880,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// The pointer's x in this window's content view, or nil when it is outside the window (or another app's
     /// window is in front of it there).
-    private func pointerXInWindow(screenPoint: NSPoint? = nil) -> Double? {
+    private func pointerXInWindow(screenPoint: NSPoint? = nil, ownWindowsOnly: Bool = false) -> Double? {
         guard let window, let content = window.contentView else { return nil }
         #if BRICK_SMOKE
-        if screenPoint == nil, let fake = smokePointer { return pointerXInWindow(screenPoint: fake) }
+        // A test copy runs in the background, behind whatever else is on screen, so other apps' windows would cover
+        // the simulated pointer: only Brick's own windows (pages, overlay, Peek) decide what is in front.
+        if screenPoint == nil, let fake = smokePointer { return pointerXInWindow(screenPoint: fake, ownWindowsOnly: true) }
         #endif
         let screen = screenPoint ?? NSEvent.mouseLocation
         let point = screenPoint.map { window.convertPoint(fromScreen: $0) } ?? window.mouseLocationOutsideOfEventStream
-        let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+        let number = ownWindowsOnly
+            ? (NSWindow.windowNumbers(options: [])?.first { n in
+                NSApp.window(withWindowNumber: n.intValue).map { $0.isVisible && $0.frame.contains(screen) } ?? false
+              }?.intValue ?? 0)
+            : NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
         guard content.bounds.contains(point) else {
             // Just outside the window on the sidebar's side, over the desktop: counts as the edge, so moving the
             // pointer to the window's edge doesn't have to stop inside a few points.
@@ -1007,10 +1013,7 @@ final class RootView: NSView {
         }
         sideBlend = 0
         sideAnimationStart = CACurrentMediaTime()
-        if displayLink == nil {
-            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
-            displayLink?.add(to: .main, forMode: .common)
-        }
+        startAnimating()
     }
 
     /// 1 = sidebar fully shown, 0 = hidden, in between while it animates.
@@ -1045,10 +1048,7 @@ final class RootView: NSView {
             return
         }
         animation = (sidebarProgress, target, CACurrentMediaTime())
-        if displayLink == nil {
-            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
-            displayLink?.add(to: .main, forMode: .common)
-        }
+        startAnimating()
     }
 
     /// Show or hide the edge-reveal floating panel.
@@ -1061,14 +1061,37 @@ final class RootView: NSView {
             return
         }
         revealAnimation = (revealProgress, target, CACurrentMediaTime())
+        startAnimating()
+    }
+
+    /// Drives the animations from a display link, with a timer behind it: macOS pauses display links while the window
+    /// can't be seen (covered by other windows, on a sleeping display), and a collapse left unfinished meant the edge
+    /// reveal (which waits for progress 0) never opened until the window was seen again.
+    private func startAnimating() {
         if displayLink == nil {
             displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
             displayLink?.add(to: .main, forMode: .common)
         }
+        animationBackstop?.cancel()
+        let backstop = DispatchWorkItem { [weak self] in
+            guard let self, self.advanceAnimations(now: CACurrentMediaTime()) else { return }
+            self.displayLink?.invalidate(); self.displayLink = nil
+        }
+        animationBackstop = backstop
+        // Longer than the longest animation (0.28 s), so it only finishes what the display link didn't.
+        DispatchQueue.main.asyncAfter(deadline: .now() + animationDuration + 0.15, execute: backstop)
     }
+    private var animationBackstop: DispatchWorkItem?
 
     @objc private func animationStep(_ link: CADisplayLink) {
-        let now = CACurrentMediaTime()
+        if advanceAnimations(now: CACurrentMediaTime()) {
+            link.invalidate(); displayLink = nil
+            animationBackstop?.cancel(); animationBackstop = nil
+        }
+    }
+
+    /// Moves every running animation to `now` and lays out; true when all of them have finished.
+    private func advanceAnimations(now: CFTimeInterval) -> Bool {
         var sidebarDone = true
         var revealDone = true
         var sideDone = true
@@ -1121,10 +1144,7 @@ final class RootView: NSView {
 
         needsLayout = true
         layoutSubtreeIfNeeded()
-
-        if sidebarDone && revealDone && sideDone {
-            link.invalidate(); displayLink = nil
-        }
+        return sidebarDone && revealDone && sideDone
     }
 
     // MARK: Pin from reveal
@@ -1144,10 +1164,7 @@ final class RootView: NSView {
             return
         }
         animation = (sidebarProgress, target, CACurrentMediaTime())
-        if displayLink == nil {
-            displayLink = self.displayLink(target: self, selector: #selector(animationStep(_:)))
-            displayLink?.add(to: .main, forMode: .common)
-        }
+        startAnimating()
     }
 
     let sidebarWidth: CGFloat = 250

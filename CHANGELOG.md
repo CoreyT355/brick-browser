@@ -27,6 +27,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
   "Brick 0.1.0 beta (build)".
 
 ### Fixed
+- Collapsing or showing the sidebar while Brick's window was covered or the display was asleep could leave the
+  animation unfinished, so the sidebar didn't appear from the screen edge until the window was seen again.
 - A crash in the Classic engine when Chromium couldn't create a page (it now stays blank and loads the next time it
   is shown).
 
