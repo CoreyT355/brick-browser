@@ -95,6 +95,23 @@ EOF
   return "$found"
 }
 
+# Switches Chrome's password saving and address / card autofill back on in every profile's Preferences file under
+# a Chromium data folder, as a person would in chrome://settings. Fails when there are fewer than two profiles.
+reenable_credentials() {  # chromium-dir
+  python3 -I - "$1" <<'PY'
+import glob, json, sys
+files = glob.glob(sys.argv[1] + "/*/Preferences")
+for f in files:
+    p = json.load(open(f))
+    p["credentials_enable_service"] = True
+    p["credentials_enable_autosignin"] = True
+    p.setdefault("autofill", {}).update(profile_enabled=True, credit_card_enabled=True)
+    json.dump(p, open(f, "w"))
+print(f"switched credential storage back on in {len(files)} profiles")
+sys.exit(0 if len(files) >= 2 else 1)
+PY
+}
+
 SCENARIO="${1:?usage: scripts/smoke.sh <scenario|all> [chrome|alloy] [data-dir]}"
 ENGINE="${2:-chrome}"
 
@@ -109,25 +126,15 @@ if [ "$SCENARIO" = "all" ]; then
   run_scenario cookies-set "$ENGINE" "$shared" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL cookies-set"; cat /tmp/smoke-all.out; }
   run_scenario cookies-check "$ENGINE" "$shared" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL cookies-check"; cat /tmp/smoke-all.out; }
   grep -q "default cookie=1 named cookie=1" /tmp/smoke-all.out || { failed=1; echo "FAIL cookies persisted"; }
-  # Brick stores no passwords, cards or addresses (BKProfile bk_applyBrickPreferences): every Chrome-style profile
-  # the cookie runs used must have Chrome's password saving and autofill off.
+  # Brick stores no passwords, cards or addresses (BKProfile bk_applyBrickPreferences). The credentials scenario
+  # reads the live preferences in the default, a named and a private profile; then they are switched back on in
+  # every profile's Preferences file (what chrome://settings would save) and a second launch must turn them off again.
   if [ "$ENGINE" = "chrome" ]; then
-    echo "== credential storage off ($ENGINE)"
-    python3 -I - "$shared/Chromium" <<'EOF2' || { failed=1; echo "FAIL credential storage is not off"; }
-import glob, json, sys
-files = glob.glob(sys.argv[1] + "/*/Preferences")
-bad = []
-for f in files:
-    p = json.load(open(f))
-    a = p.get("autofill", {})
-    values = {"credentials_enable_service": p.get("credentials_enable_service"),
-              "credentials_enable_autosignin": p.get("credentials_enable_autosignin"),
-              "autofill.profile_enabled": a.get("profile_enabled"),
-              "autofill.credit_card_enabled": a.get("credit_card_enabled")}
-    bad += [f"{f.split('/')[-2]}: {k}={v}" for k, v in values.items() if v is not False]
-print("\n".join(bad) if bad else f"{len(files)} profiles: passwords, cards and addresses off")
-sys.exit(1 if bad or len(files) < 2 else 0)
-EOF2
+    echo "== credentials ($ENGINE)"
+    creds="$PWD/build/smoke/credentials-$ENGINE-$(date +%Y%m%d-%H%M%S)"
+    run_scenario credentials "$ENGINE" "$creds" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL credentials (fresh profiles)"; cat /tmp/smoke-all.out; }
+    reenable_credentials "$creds/Chromium" || { failed=1; echo "FAIL could not switch credential storage back on"; }
+    run_scenario credentials "$ENGINE" "$creds" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL credentials (after switching them back on)"; cat /tmp/smoke-all.out; }
   fi
   [ "$failed" = 0 ] && echo "all scenarios passed ($ENGINE)"
   exit "$failed"

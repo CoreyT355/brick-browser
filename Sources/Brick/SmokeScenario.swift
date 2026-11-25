@@ -33,6 +33,7 @@ enum SmokeScenario {
             case "memory-saver": memorySaver(delegate)
             case "crash-check": crashCheck(delegate)
             case "soak": soak(delegate)
+            case "credentials": credentials(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -469,6 +470,52 @@ enum SmokeScenario {
             }
         }
         after(3.0) { round(1) }
+    }
+
+    /// Brick stores no passwords, cards or addresses: in the default profile, a named profile and a private window,
+    /// Chrome's password saving, auto sign-in and address / card autofill must all be off, as live preference values.
+    /// It then switches them on in each profile while Brick runs (as Chrome's settings page would) and checks Brick
+    /// turned them off again. scripts/smoke.sh also runs it twice on one data folder and switches them on in every
+    /// profile's Preferences file in between, so the second launch checks they don't stay on across a relaunch.
+    @MainActor private static func credentials(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let names = ["credentials_enable_service", "credentials_enable_autosignin",
+                     "autofill.profile_enabled", "autofill.credit_card_enabled"]
+        var allOff = true
+        func check(_ kind: String, _ profile: BKProfile) {
+            let values = names.map { name -> String in
+                guard let value = profile.preferenceValue(forName: name) as? NSNumber else { allOff = false; return "\(name)=missing" }
+                if value.boolValue { allOff = false }
+                return "\(name)=\(value.boolValue ? "on" : "off")"
+            }
+            log("credentials \(kind): " + values.joined(separator: " "))
+        }
+        let spaces = profileSpaces(target.store)
+        target.session.selectSpace(at: spaces.default)
+        after(0.8) { openAndWait(target, "https://example.com/") { _, defaultTab in
+            check("default", defaultTab.profile)
+            target.session.selectSpace(at: spaces.named)
+            after(0.8) { openAndWait(target, "https://example.org/") { _, namedTab in
+                check("named", namedTab.profile)
+                guard let priv = delegate.smokeNewPrivateWindow() else { log("no private window"); finish(); return }
+                priv.session.openTab("https://example.net/")
+                after(4.0) {
+                    var profiles = [("default", defaultTab.profile), ("named", namedTab.profile)]
+                    if let id = priv.session.selectedItemID, let tab = priv.session.store.existingTab(for: id) {
+                        profiles.append(("private", tab.profile))
+                        check("private", tab.profile)
+                    } else { allOff = false; log("credentials private: no tab") }
+                    // Switched back on while Brick runs (Chrome's settings page, an extension): Brick turns them off.
+                    for (_, profile) in profiles { for name in names { _ = profile.setPreferenceValue(true, forName: name) } }
+                    after(1.0) {
+                        for (kind, profile) in profiles { check(kind + " after switching on", profile) }
+                        target.store.saveNow()
+                        log(allOff ? "done" : "credential storage is on")
+                        finish()
+                    }
+                }
+            } }
+        } }
     }
 
     /// Self-test for scripts/smoke.sh's crash detection: crashes a page's renderer (Chromium's chrome://crash), then

@@ -962,6 +962,42 @@ class BKCookiesDeleted : public CefDeleteCookiesCallback {
 
 static NSMutableDictionary<NSString *, BKProfile *> *gProfiles;
 
+/// Chrome's settings for storing credentials, all kept off: Brick stores no passwords, cards or addresses (see
+/// -[BKProfile bk_applyBrickPreferences]).
+static const char *const kBKCredentialPreferences[] = {
+    "credentials_enable_service",     // offer to save passwords (and passkeys) in Chrome's password manager
+    "credentials_enable_autosignin",  // sign in automatically with saved credentials
+    "autofill.profile_enabled",       // save and fill addresses
+    "autofill.credit_card_enabled",   // save and fill payment cards
+};
+
+static void BKTurnOffPreference(CefRefPtr<CefRequestContext> context, const std::string &name, NSString *profile) {
+  CefRefPtr<CefValue> current = context->GetPreference(name);
+  if (current && current->GetType() == VTYPE_BOOL && !current->GetBool()) return;
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetBool(false);
+  CefString error;
+  if (!context->SetPreference(name, value, error))
+    NSLog(@"Brick: could not turn off %s in profile %@: %s", name.c_str(), profile, error.ToString().c_str());
+}
+
+/// Turns a credential preference straight back off whenever something changes it. UI thread.
+class BKKeepPreferenceOff : public CefPreferenceObserver {
+ public:
+  BKKeepPreferenceOff(CefRefPtr<CefRequestContext> context, NSString *profile) : context_(context), profile_(profile) {}
+  void OnPreferenceChanged(const CefString &name) override {
+    // Not from inside the change notification: set it on the next turn of the UI thread.
+    CefRefPtr<CefRequestContext> context = context_;
+    NSString *profile = profile_;
+    std::string key = name.ToString();
+    dispatch_async(dispatch_get_main_queue(), ^{ BKTurnOffPreference(context, key, profile); });
+  }
+ private:
+  CefRefPtr<CefRequestContext> context_;
+  NSString *profile_;
+  IMPLEMENT_REFCOUNTING(BKKeepPreferenceOff);
+};
+
 /// Reports when a request context's Chrome profile has been created.
 class BKContextHandler : public CefRequestContextHandler {
  public:
@@ -981,6 +1017,7 @@ class BKContextHandler : public CefRequestContextHandler {
   BOOL _isDefault;
   BOOL _ready;
   BOOL _preferencesApplied;
+  std::vector<CefRefPtr<CefRegistration>> _preferenceObservers;  // keep the credential preferences off
   NSMutableArray<void (^)(void)> *_waiting;
 }
 
@@ -1039,19 +1076,13 @@ class BKContextHandler : public CefRequestContextHandler {
   CefRefPtr<CefRequestContext> context = _isDefault ? CefRequestContext::GetGlobalContext() : [self bk_context];
   if (!context) return;
   _preferencesApplied = YES;
-  static const char *off[] = {
-      "credentials_enable_service",    // offer to save passwords (and passkeys) in Chrome's password manager
-      "credentials_enable_autosignin",  // sign in automatically with saved credentials
-      "autofill.profile_enabled",       // save and fill addresses
-      "autofill.credit_card_enabled",   // save and fill payment cards
-  };
-  for (const char *name : off) {
+  for (const char *name : kBKCredentialPreferences) {
     if (!context->HasPreference(name) || !context->CanSetPreference(name)) continue;
-    CefRefPtr<CefValue> value = CefValue::Create();
-    value->SetBool(false);
-    CefString error;
-    if (!context->SetPreference(name, value, error))
-      NSLog(@"Brick: could not turn off %s in profile %@: %s", name, _identifier, error.ToString().c_str());
+    BKTurnOffPreference(context, name, _identifier);
+    // And keep it off while Brick runs: Chrome's settings page (or an extension) could switch it back on.
+    CefRefPtr<CefRegistration> registration =
+        context->AddPreferenceObserver(name, new BKKeepPreferenceOff(context, _identifier));
+    if (registration) _preferenceObservers.push_back(registration);
   }
 }
 
@@ -1085,6 +1116,33 @@ class BKContextHandler : public CefRequestContextHandler {
     }));
   }
   return _context;
+}
+
+- (BOOL)setPreferenceValue:(id)value forName:(NSString *)name {
+  CefRefPtr<CefRequestContext> context = _isDefault ? CefRequestContext::GetGlobalContext() : [self bk_context];
+  if (!context || !context->HasPreference(name.UTF8String) || !context->CanSetPreference(name.UTF8String)) return NO;
+  CefRefPtr<CefValue> v = CefValue::Create();
+  if ([value isKindOfClass:NSString.class]) v->SetString([value UTF8String]);
+  else if ([value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
+    v->SetBool([value boolValue]);
+  else if ([value isKindOfClass:NSNumber.class]) v->SetDouble([value doubleValue]);
+  else return NO;
+  CefString error;
+  return context->SetPreference(name.UTF8String, v, error);
+}
+
+- (id)preferenceValueForName:(NSString *)name {
+  CefRefPtr<CefRequestContext> context = _isDefault ? CefRequestContext::GetGlobalContext() : [self bk_context];
+  if (!context || !context->HasPreference(name.UTF8String)) return nil;
+  CefRefPtr<CefValue> value = context->GetPreference(name.UTF8String);
+  if (!value) return nil;
+  switch (value->GetType()) {
+    case VTYPE_BOOL: return @(value->GetBool());
+    case VTYPE_INT: return @(value->GetInt());
+    case VTYPE_DOUBLE: return @(value->GetDouble());
+    case VTYPE_STRING: return BKString(value->GetString());
+    default: return nil;
+  }
 }
 
 - (void)clearAllDataWithCompletion:(void (^)(void))completion {

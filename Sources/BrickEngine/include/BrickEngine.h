@@ -120,6 +120,14 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// <cache root>/Profile-<identifier> for a named one. Nil for ephemeral profiles.
 @property (nonatomic, readonly, nullable) NSString *dataDirectory;
 
+/// Chrome style: the current value of one of the profile's Chrome preferences (an NSNumber for booleans and numbers,
+/// an NSString for strings), or nil when the profile has no such preference (always nil in the Classic engine). Main
+/// thread. Used by the smoke tests to check, for example, that password saving stays off.
+- (nullable id)preferenceValueForName:(NSString *)name;
+/// Chrome style: sets one of the profile's Chrome preferences (NSNumber, booleans included, or NSString). NO when the
+/// profile has no such preference or it can't be set. Brick switches its credential preferences straight back off.
+- (BOOL)setPreferenceValue:(id)value forName:(NSString *)name;
+
 /// Clears this profile's cookies, HTTP cache and certificate exceptions (CEF has no call for
 /// localStorage / IndexedDB; deleting a persistent profile's folder removes those). Completion runs on the main thread.
 - (void)clearAllDataWithCompletion:(void (^)(void))completion;
