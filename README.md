@@ -48,6 +48,14 @@ SHA-1 and unpacks it to `third_party/cef`. Pass a `cef_version` to pin a build.
 
 To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
+### Unit tests
+
+```bash
+swift test
+```
+
+Brick's logic and model without windows or Chromium (a few seconds): gestures, layout, URL and search handling, history, importers, the sidebar store's tree operations, and `Tests/BrickTests/Fixtures/saved`. Those are State.json, History.json, Boosts.json, Downloads.json and Air Traffic rules as published builds write them. Every build must still read them, or people lose their sidebar, history or boosts on update. Never regenerate them to make a test pass: when a saved format changes, add a new fixture and keep the old ones passing.
+
 ### Smoke tests
 
 `scripts/smoke.sh` launches a separate copy of `build/Brick.app` with a throwaway data folder under `build/smoke/` (your real profile is never touched), runs a scripted scenario and prints what it checked. Run every scenario for both engines before a release:
@@ -60,7 +68,13 @@ scripts/smoke.sh all chrome
 scripts/smoke.sh all alloy
 ```
 
-Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done`.
+Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done` and leaves no crash behind: smoke.sh also fails a run when a page process died (`[brick-crash]` in the log), when macOS wrote a crash report for the test copy or one of its helpers, or when Brick didn't quit within 15 s. `crash-check` crashes a page on purpose, so it must fail; it checks the crash detection itself and isn't part of `all`.
+
+To smoke-test what ships, build `scripts/bundle.sh release-smoke`. That's an optimized release build with the smoke harness, signed like a release (hardened runtime, entitlements) with an ad hoc identity, in its own `.build-smoke` folder so the harness never reaches a real release. Then run `scripts/smoke.sh all chrome` as usual. Rebuild with `scripts/bundle.sh` afterwards for a debug build again.
+
+`scripts/soak.sh` runs the `soak` scenario: 10 rounds, about 6 minutes, `BRICK_SOAK_ROUNDS` for more. Each round opens four pages, splits and separates two, Peeks, switches spaces, sleeps and reloads a tab, opens and closes a private window, and closes the round's tabs. The script measures memory and processes after each round, and fails on a crash, or on more than 35% memory growth or more than two extra processes since round 2.
+
+`scripts/check-plist.sh [Brick.app]` checks that every privacy purpose string Chromium may need is in Info.plist, along with the camera, microphone and location entitlements. A page asking for a permission without one crashes Brick at once. `bundle.sh` and `release.sh` run it on every build.
 
 `scripts/measure-memory.sh` runs the `memory` scenario (a test copy opens six real sites one by one) and prints the total memory footprint of Brick's processes after each site, as Activity Monitor counts it.
 
@@ -196,7 +210,12 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
    scripts/fetch-cef.sh
    ```
 
-3. Rebuild and smoke-test: run `scripts/bundle.sh`, then `scripts/smoke.sh all chrome` and `scripts/smoke.sh all alloy`. Also launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
+3. Test:
+   - Run `swift test`.
+   - Build with `scripts/bundle.sh`, then run `scripts/smoke.sh all chrome` and `scripts/smoke.sh all alloy`.
+   - Build with `scripts/bundle.sh release-smoke`, then run `scripts/smoke.sh all chrome` and `scripts/soak.sh` against the optimized, hardened build.
+
+   Also launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
 4. Bump the user-facing version, `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. 0.1.1), when the release deserves one, and commit it. The build number is automatic: `scripts/bundle.sh` stamps the commit count as `CFBundleVersion`, plus the commit (`-dirty` with uncommitted changes) and build time, all shown in About.
 5. Record what changed: add entries under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) as changes land (Added / Changed / Fixed / Removed / Security, written for people using Brick). At release time, with everything else committed, stamp it and commit the changelog on its own; the build number is the commit count, so the stamp predicts it as the next commit:
 

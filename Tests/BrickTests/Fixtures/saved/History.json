@@ -1,0 +1,10 @@
+{
+  "entries" : {
+    "https:\/\/example.com\/page" : {
+      "lastVisit" : "2026-11-20T10:01:00Z",
+      "title" : "Example",
+      "url" : "https:\/\/example.com\/page",
+      "visitCount" : 2
+    }
+  }
+}

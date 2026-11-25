@@ -79,5 +79,11 @@
 	<string>Websites you visit can ask for your location.</string>
 	<key>NSWebBrowserPublicKeyCredentialUsageDescription</key>
 	<string>Websites you visit can ask to sign you in with a passkey.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Websites you visit can ask for your location.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Brick saves the files you download to your Downloads folder.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
 </dict>
 </plist>

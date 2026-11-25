@@ -1,0 +1,219 @@
+{
+  "archive" : [
+    {
+      "archivedAt" : "2026-11-20T10:00:00Z",
+      "id" : "1358C147-47FB-4EB1-9026-213DC9B04B99",
+      "spaceID" : "9290464E-E8C9-45F2-997D-F417C9D4FA0F",
+      "title" : "Old",
+      "url" : "https:\/\/old.example\/"
+    }
+  ],
+  "favorites" : [
+    {
+      "createdAt" : "2026-11-20T10:00:00Z",
+      "id" : "700F63C4-63CD-4D0E-80A0-7504B7A82917",
+      "kind" : {
+        "tab" : {
+          "_0" : {
+            "faviconURL" : "https:\/\/example.com\/favicon.ico",
+            "savedURL" : "https:\/\/mail.example.com"
+          }
+        }
+      },
+      "lastActiveAt" : "2026-11-20T10:00:00Z",
+      "title" : "Mail"
+    }
+  ],
+  "profiles" : [
+    {
+      "id" : "8E00D1FB-63F2-4BE3-BC0D-CE0A6DB49DB4",
+      "name" : "Work"
+    }
+  ],
+  "selectedSpaceID" : "9290464E-E8C9-45F2-997D-F417C9D4FA0F",
+  "sidebarVisible" : false,
+  "spaces" : [
+    {
+      "icon" : "🏠",
+      "id" : "9290464E-E8C9-45F2-997D-F417C9D4FA0F",
+      "name" : "Personal",
+      "pinned" : [
+        {
+          "createdAt" : "2026-11-20T10:00:00Z",
+          "id" : "6B42843A-DF75-4F47-8D34-0A3FC28CA834",
+          "kind" : {
+            "folder" : {
+              "_0" : {
+                "children" : [
+                  {
+                    "createdAt" : "2026-11-20T10:00:00Z",
+                    "id" : "4CAF2993-6FDA-4D22-A1E6-D6F3B526BD4D",
+                    "kind" : {
+                      "tab" : {
+                        "_0" : {
+                          "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                          "savedURL" : "https:\/\/example.org\/a"
+                        }
+                      }
+                    },
+                    "lastActiveAt" : "2026-11-20T10:00:00Z",
+                    "title" : "A"
+                  },
+                  {
+                    "createdAt" : "2026-11-20T10:00:00Z",
+                    "id" : "7C0EB724-029C-4F0A-BF6F-C3794595E288",
+                    "kind" : {
+                      "folder" : {
+                        "_0" : {
+                          "children" : [
+                            {
+                              "createdAt" : "2026-11-20T10:00:00Z",
+                              "id" : "925973E1-E186-486D-9C5C-4877741E09FC",
+                              "kind" : {
+                                "tab" : {
+                                  "_0" : {
+                                    "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                                    "savedURL" : "https:\/\/example.org\/inner"
+                                  }
+                                }
+                              },
+                              "lastActiveAt" : "2026-11-20T10:00:00Z",
+                              "title" : "Inner page"
+                            }
+                          ],
+                          "isExpanded" : false
+                        }
+                      }
+                    },
+                    "lastActiveAt" : "2026-11-20T10:00:00Z",
+                    "title" : "Inner"
+                  }
+                ],
+                "isExpanded" : true
+              }
+            }
+          },
+          "lastActiveAt" : "2026-11-20T10:00:00Z",
+          "title" : "Reading"
+        },
+        {
+          "createdAt" : "2026-11-20T10:00:00Z",
+          "id" : "B36370F2-F356-46DA-BA06-8EAFF4C7B617",
+          "kind" : {
+            "tab" : {
+              "_0" : {
+                "currentURL" : "https:\/\/github.com\/notifications",
+                "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                "savedURL" : "https:\/\/github.com"
+              }
+            }
+          },
+          "lastActiveAt" : "2026-11-20T10:00:00Z",
+          "title" : "GitHub"
+        }
+      ],
+      "selectedItemID" : "7BC989D4-B4BA-4339-8D89-6BF9E7E8B86D",
+      "theme" : {
+        "bottom" : {
+          "b" : 0.95,
+          "g" : 0.58,
+          "r" : 0.78
+        },
+        "top" : {
+          "b" : 0.98,
+          "g" : 0.62,
+          "r" : 0.55
+        }
+      },
+      "today" : [
+        {
+          "createdAt" : "2026-11-20T10:00:00Z",
+          "id" : "7BC989D4-B4BA-4339-8D89-6BF9E7E8B86D",
+          "kind" : {
+            "tab" : {
+              "_0" : {
+                "currentURL" : "https:\/\/news.example.net\/story",
+                "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                "savedURL" : "https:\/\/news.example.net\/"
+              }
+            }
+          },
+          "lastActiveAt" : "2026-11-20T10:00:00Z",
+          "title" : "News"
+        },
+        {
+          "createdAt" : "2026-11-20T10:00:00Z",
+          "id" : "5A25CE74-AD36-44C7-BD51-825F12BCC405",
+          "kind" : {
+            "split" : {
+              "_0" : {
+                "children" : [
+                  {
+                    "createdAt" : "2026-11-20T10:00:00Z",
+                    "id" : "04169B14-900B-434E-A172-A3D3AB1CBA85",
+                    "kind" : {
+                      "tab" : {
+                        "_0" : {
+                          "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                          "savedURL" : "https:\/\/a.example\/"
+                        }
+                      }
+                    },
+                    "lastActiveAt" : "2026-11-20T10:00:00Z",
+                    "title" : "A"
+                  },
+                  {
+                    "createdAt" : "2026-11-20T10:00:00Z",
+                    "id" : "2449B82E-545F-49D6-990D-3F4413AD3CB1",
+                    "kind" : {
+                      "tab" : {
+                        "_0" : {
+                          "faviconURL" : "https:\/\/example.com\/favicon.ico",
+                          "savedURL" : "https:\/\/b.example\/"
+                        }
+                      }
+                    },
+                    "lastActiveAt" : "2026-11-20T10:00:00Z",
+                    "title" : "B"
+                  }
+                ],
+                "focusedIndex" : 1,
+                "fractions" : [
+                  0.6,
+                  0.4
+                ]
+              }
+            }
+          },
+          "lastActiveAt" : "2026-11-20T10:00:00Z",
+          "title" : "A | B"
+        }
+      ]
+    },
+    {
+      "icon" : "💼",
+      "id" : "A71F0D37-1572-4EC6-9DC9-2455E0A09C79",
+      "name" : "Work",
+      "pinned" : [
+
+      ],
+      "profileID" : "8E00D1FB-63F2-4BE3-BC0D-CE0A6DB49DB4",
+      "theme" : {
+        "bottom" : {
+          "b" : 0.3,
+          "g" : 0.23,
+          "r" : 0.22
+        },
+        "top" : {
+          "b" : 0.5,
+          "g" : 0.42,
+          "r" : 0.4
+        }
+      },
+      "today" : [
+
+      ]
+    }
+  ],
+  "version" : 1
+}

@@ -16,12 +16,19 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - Memory saver: a tab you haven't looked at for an hour unloads its page and stays in the sidebar, asleep, until you
   click it. Tabs playing sound or video, or with text you've typed, stay loaded. Settings > General > Unload
   background tabs after (30 minutes to 4 hours, or never).
+- Continuity Camera: sites can use an iPhone as a camera.
 
 ### Changed
+- macOS explains why Brick asks for access to the Downloads folder, and declares location access the way newer
+  macOS versions check it.
 - About 75 MB less memory: Chrome's hidden address bar no longer keeps its suggestion popup loaded in a page process
   of its own.
 - Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are titled
   "Brick 0.1.0 beta (build)".
+
+### Fixed
+- A crash in the Classic engine when Chromium couldn't create a page (it now stays blank and loads the next time it
+  is shown).
 
 ## Build 112 — 0.1.0 — 2026-11-24
 

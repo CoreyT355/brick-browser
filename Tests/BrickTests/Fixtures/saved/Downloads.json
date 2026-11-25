@@ -1,0 +1,16 @@
+[
+  {
+    "fileName" : "f.zip",
+    "fullPath" : "\/Users\/x\/Downloads\/f.zip",
+    "identifier" : 7,
+    "isCanceled" : false,
+    "isComplete" : true,
+    "isInProgress" : false,
+    "isPrivate" : false,
+    "percent" : 100,
+    "receivedBytes" : 10,
+    "startTime" : 816861600,
+    "totalBytes" : 10,
+    "url" : "https:\/\/example.com\/f.zip"
+  }
+]

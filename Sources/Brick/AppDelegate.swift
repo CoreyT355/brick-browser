@@ -42,16 +42,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         pendingURLs.forEach(openExternal)
         pendingURLs = []
-        #if DEBUG
+        #if BRICK_SMOKE
         SmokeScenario.runIfRequested(delegate: self)
         #endif
     }
 
-    #if DEBUG
+    #if BRICK_SMOKE
     /// What the smoke scenarios drive (SmokeScenario.swift).
     var smokeTarget: (window: NSWindow, session: WindowSession, store: BrowserStore)? {
         guard let c = main, let window = c.window else { return nil }
         return (window, c.session, c.store)
+    }
+
+    /// A new private window, as File › New Private Window makes it.
+    func smokeNewPrivateWindow() -> (window: NSWindow, session: WindowSession)? {
+        let c = makeMainWindow(primary: false, privateStore: BrowserStore.makePrivate())
+        return c.window.map { ($0, c.session) }
     }
     #endif
 

@@ -20,23 +20,79 @@ run_scenario() {  # scenario engine [data-dir]
 
   local envs=(BRICK_SMOKE="$scenario" BRICK_SUPPORT_DIR="$dir" BRICK_PAGE_DEBUG=1)
   [ "$engine" = "alloy" ] && envs+=(BRICK_CHROME_STYLE=0)
+  local started
+  started="$(date +%s)"
   env "${envs[@]}" "$PWD/build/Brick.app/Contents/MacOS/Brick" >"$log" 2>&1 &
   local pid=$!
 
-  for _ in $(seq 1 120); do
+  local limit="${BRICK_SMOKE_TIMEOUT:-120}"
+  for _ in $(seq 1 "$limit"); do
     grep -q "\[smoke\] done" "$log" 2>/dev/null && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
-  sleep 1
+  # After "done" the scenario quits Brick normally (NSApp.terminate): that path must finish too.
+  local hung=0
+  for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   if kill -0 "$pid" 2>/dev/null; then
+    hung=1
     kill "$pid" 2>/dev/null || true
     sleep 2
     kill -9 "$pid" 2>/dev/null || true
   fi
+  wait "$pid" 2>/dev/null
+  local status=$?
 
-  grep -E "\[smoke\]|\[page\]" "$log" || echo "(no smoke lines; see $log)"
-  grep -q "\[smoke\] done" "$log"
+  grep -E "\[smoke\]|\[page\]|\[brick-crash\]" "$log" || echo "(no smoke lines; see $log)"
+  local ok=0
+  grep -q "\[smoke\] done" "$log" || ok=1
+  check_crashes "$pid" "$started" "$log" || ok=1
+  if [ "$hung" = 1 ]; then
+    echo "[smoke] FAIL: Brick did not quit within 15 s (killed)"; ok=1
+  elif [ "$status" -ge 128 ]; then
+    echo "[smoke] FAIL: Brick ended with signal $((status - 128))"; ok=1
+  fi
+  return "$ok"
+}
+
+# Fails (and prints them) when this run left crash traces: "[brick-crash]" lines in the log (a page process died),
+# or macOS crash reports from the test copy's process or one of its helpers (GPU, renderers, network...). Reports
+# are matched by pid / parent pid, so crashes of a Brick you are running yourself are not counted.
+check_crashes() {  # pid started-epoch log
+  local pid="$1" started="$2" log="$3" found=0
+  if grep -q "\[brick-crash\]" "$log"; then
+    echo "[smoke] FAIL: a page process died during the run"; found=1
+  fi
+  sleep 2  # ReportCrash writes the report a moment after the process dies
+  local reports="$HOME/Library/Logs/DiagnosticReports"
+  [ -d "$reports" ] || return "$found"
+  while IFS= read -r -d '' report; do
+    [ "$(stat -f %m "$report")" -ge "$started" ] || continue
+    # Line 2 onwards of an .ips file is JSON with "pid", "parentPid", "procName" and the crashed thread.
+    if summary="$(python3 -I - "$report" "$pid" <<'EOF'
+import json, sys
+path, pid = sys.argv[1], int(sys.argv[2])
+try:
+    body = json.loads(open(path, encoding="utf-8", errors="replace").read().split("\n", 1)[1])
+except Exception:
+    sys.exit(1)
+if pid not in (body.get("pid"), body.get("parentPid")):
+    sys.exit(1)
+exc = body.get("exception", {})
+frames, images = [], body.get("usedImages", [])
+for thread in body.get("threads", []):
+    if thread.get("triggered"):
+        for f in thread.get("frames", [])[:6]:
+            frames.append(f.get("symbol", "?"))
+print(f'{body.get("procName", "?")} {exc.get("type", "")} {exc.get("signal", "")}: ' + " < ".join(frames))
+EOF
+)"; then
+      echo "[smoke] FAIL: crash report $(basename "$report")"
+      echo "        $summary"
+      found=1
+    fi
+  done < <(find "$reports" -maxdepth 1 \( -name 'Brick*.ips' -o -name 'Brick*.crash' \) -print0 2>/dev/null)
+  return "$found"
 }
 
 SCENARIO="${1:?usage: scripts/smoke.sh <scenario|all> [chrome|alloy] [data-dir]}"

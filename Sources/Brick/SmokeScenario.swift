@@ -1,4 +1,4 @@
-#if DEBUG
+#if BRICK_SMOKE
 import AppKit
 import BrickEngine
 
@@ -31,6 +31,8 @@ enum SmokeScenario {
             case "space-swipe": spaceSwipe(delegate)
             case "memory": memory(delegate)
             case "memory-saver": memorySaver(delegate)
+            case "crash-check": crashCheck(delegate)
+            case "soak": soak(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -411,6 +413,74 @@ enum SmokeScenario {
             after(12) { log("memory step \(i + 1) tabs=\(i + 1)"); open(i + 1) }
         }
         after(8) { open(0) }
+    }
+
+    /// Soak: BRICK_SOAK_ROUNDS rounds (default 10) of the paths that have crashed before or could leak: open four
+    /// pages, split two and separate them, Peek and close it, switch spaces, sleep a tab and show it again (reload),
+    /// open and close a private window, close the round's tabs. Logs "[smoke] soak round N ..." after each round;
+    /// scripts/soak.sh samples memory and processes there and fails on growth. Run it with scripts/soak.sh.
+    @MainActor private static func soak(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        let store = target.store, session = target.session
+        let rounds = Int(ProcessInfo.processInfo.environment["BRICK_SOAK_ROUNDS"] ?? "") ?? 10
+        let sites = ["https://example.com/", "https://example.org/", "https://en.wikipedia.org/wiki/Brick", "https://example.net/"]
+        func open(_ urls: [String], _ ids: [UUID], _ then: @escaping @MainActor ([UUID]) -> Void) {
+            guard let url = urls.first else { then(ids); return }
+            openAndWait(target, url) { id, _ in open(Array(urls.dropFirst()), ids + [id], then) }
+        }
+        func round(_ n: Int) {
+            guard n <= rounds else { log("done"); finish(); return }
+            open(sites, []) { ids in
+                let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3])
+                let split = store.makeSplit([a, b])
+                if let split { session.select(split) }
+                after(1.5) {
+                    if let split { store.dissolveSplit(split) }
+                    controller.smokeShowPeek("https://example.org/peek", from: c)
+                    after(2.5) {
+                        controller.smokeClosePeek()
+                        session.selectSpace(at: 1)
+                        after(1.0) {
+                            session.selectSpace(at: 0)
+                            store.sleep(c)
+                            after(0.5) {
+                                session.select(c)  // reloads
+                                after(2.0) {
+                                    guard let priv = delegate.smokeNewPrivateWindow() else { log("no private window"); finish(); return }
+                                    priv.session.openTab("https://example.com/private")
+                                    after(3.0) {
+                                        priv.window.performClose(nil)
+                                        after(1.5) {
+                                            for id in [a, b, c, d] { store.close(id) }
+                                            after(2.0) {
+                                                let windows = NSApp.windows.filter { $0.isVisible && !BKTab.isPageWindow($0) }.count
+                                                log("soak round \(n) open tabs=\(store.live.count) windows=\(windows)")
+                                                after(10.0) { round(n + 1) }  // idle while soak.sh samples
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        after(3.0) { round(1) }
+    }
+
+    /// Self-test for scripts/smoke.sh's crash detection: crashes a page's renderer (Chromium's chrome://crash), then
+    /// prints "done". smoke.sh must still FAIL this scenario; it is not part of "all".
+    @MainActor private static func crashCheck(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        target.session.openTab("https://example.com/")
+        after(5) {
+            guard let id = target.session.selectedItemID, let tab = target.store.tabFor(id) else { log("no tab"); finish(); return }
+            tab.loadURL("chrome://crash")
+            after(5) { log("done"); finish() }
+        }
     }
 
     /// Memory saver: of three loaded tabs, only the one that is off screen and untyped-in unloads; it reloads its page

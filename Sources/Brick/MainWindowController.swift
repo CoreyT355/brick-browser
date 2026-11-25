@@ -41,7 +41,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
     private var revealHideTimer: Timer?
     private var revealPollTimer: Timer?
-    #if DEBUG
+    #if BRICK_SMOKE
     /// Smoke tests: where the edge-reveal logic believes the pointer is (screen coordinates).
     var smokePointer: NSPoint?
     #endif
@@ -336,12 +336,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var overscrollTimer: Timer?
     private let swipeIndicator = SwipeIndicator()
 
-    #if DEBUG
+    #if BRICK_SMOKE
     private(set) var smokeOverscrollReports = 0
     #endif
 
     private func handleOverscroll(_ tab: BKTab, _ deltaX: Double) {
-        #if DEBUG
+        #if BRICK_SMOKE
         smokeOverscrollReports += 1
         #endif
         guard tab === shownTab, let id = session.selectedItemID, let live = store.live[id] else { return }
@@ -882,7 +882,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// window is in front of it there).
     private func pointerXInWindow(screenPoint: NSPoint? = nil) -> Double? {
         guard let window, let content = window.contentView else { return nil }
-        #if DEBUG
+        #if BRICK_SMOKE
         if screenPoint == nil, let fake = smokePointer { return pointerXInWindow(screenPoint: fake) }
         #endif
         let screen = screenPoint ?? NSEvent.mouseLocation
@@ -1420,7 +1420,7 @@ final class PanelLights: NSView {
     @objc private func zoomWindow() { window?.performZoom(nil) }
 }
 
-#if DEBUG
+#if BRICK_SMOKE
 /// What the "overlays" smoke scenario inspects (SmokeScenario.swift).
 extension MainWindowController {
     /// Whether the overlay window is above the tab's page window (Alloy has no page window: always true).
@@ -1563,5 +1563,6 @@ extension MainWindowController {
 
     func smokeShowPeek(_ url: String, from source: UUID) { showPeek(url, from: source) }
     func smokeExpandPeek() { expandPeek() }
+    func smokeClosePeek() { closePeek(animated: false) }
 }
 #endif

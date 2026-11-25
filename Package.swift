@@ -54,7 +54,17 @@ let package = Package(
         .executableTarget(
             name: "Brick",
             dependencies: ["BrickEngine"],
-            path: "Sources/Brick"
+            path: "Sources/Brick",
+            // The smoke-test harness (SmokeScenario.swift): debug builds, plus scripts/bundle.sh release-smoke,
+            // which passes -DBRICK_SMOKE itself. Never in a shipped release build.
+            swiftSettings: [.define("BRICK_SMOKE", .when(configuration: .debug))]
+        ),
+        // `swift test`: unit tests for Brick's model and logic (no CEF: nothing here starts Chromium).
+        .testTarget(
+            name: "BrickTests",
+            dependencies: ["Brick"],
+            path: "Tests/BrickTests",
+            resources: [.copy("Fixtures")]
         ),
     ],
     cxxLanguageStandard: .cxx20

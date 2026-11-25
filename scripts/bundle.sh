@@ -3,11 +3,21 @@
 #   Contents/MacOS/Brick
 #   Contents/Frameworks/Chromium Embedded Framework.framework
 #   Contents/Frameworks/Brick Helper{, (GPU), (Renderer), (Plugin), (Alerts)}.app
-# Usage: scripts/bundle.sh [debug|release]
+# Usage: scripts/bundle.sh [debug|release|release-smoke]
+#   release-smoke: an optimized release build that also contains the smoke-test harness (BRICK_SMOKE), signed like a
+#   real release (hardened runtime and entitlements) with an ad hoc identity, so scripts/smoke.sh can test what ships.
+#   It builds in its own SwiftPM folder (.build-smoke), so the harness can never end up in scripts/release.sh's build.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="${1:-debug}"
+SMOKE=0
+SWIFT=(swift build)
+if [[ "$CONFIG" == "release-smoke" ]]; then
+  CONFIG=release
+  SMOKE=1
+  SWIFT=(swift build --scratch-path "$ROOT/.build-smoke" -Xswiftc -DBRICK_SMOKE -Xcxx -DBRICK_SMOKE)
+fi
 CEF="$ROOT/third_party/cef"
 APP="$ROOT/build/Brick.app"
 
@@ -19,9 +29,9 @@ cd "$ROOT"
 echo "→ uBlock Origin engine bundle"
 "$ROOT/scripts/build-ubo.sh"
 echo "→ swift build ($CONFIG)"
-swift build -c "$CONFIG" --product Brick
-swift build -c "$CONFIG" --product BrickHelper
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+"${SWIFT[@]}" -c "$CONFIG" --product Brick
+"${SWIFT[@]}" -c "$CONFIG" --product BrickHelper
+BIN="$("${SWIFT[@]}" -c "$CONFIG" --show-bin-path)"
 
 echo "→ Assembling $APP"
 rm -rf "$APP"
@@ -37,7 +47,7 @@ BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Add :BrickCommit string $COMMIT" \
   -c "Add :BrickBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
-if [[ "$CONFIG" == "debug" ]]; then
+if [[ "$CONFIG" == "debug" || "$SMOKE" == 1 ]]; then
   # No keychain prompt on every rebuild (see BKUseMockKeychain in BKEngine.mm). Not for release builds.
   /usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"
 fi
@@ -60,11 +70,41 @@ for SUFFIX in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
     "$ROOT/Resources/HelperInfo.plist" > "$HELPER/Contents/Info.plist"
 done
 
-echo "→ Ad-hoc signing"
-SIGN=(codesign --force --sign - --timestamp=none)
-"${SIGN[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
-for HELPER in "$APP/Contents/Frameworks/"*.app; do "${SIGN[@]}" "$HELPER"; done
-"${SIGN[@]}" "$APP"
+"$ROOT/scripts/check-plist.sh"  # privacy purpose strings: a missing one crashes Brick when a page asks
+
+if [[ "$SMOKE" == 1 ]]; then
+  # As scripts/release.sh signs (inside-out, hardened runtime, each helper's entitlements), with an ad hoc identity.
+  echo "→ Ad-hoc signing with hardened runtime and entitlements (release-smoke)"
+  # An ad hoc signature has no Team ID, so library validation would stop the helpers from loading the framework's
+  # libcef_sandbox.dylib (a Developer ID signature gives both the same team). The helpers' entitlements get
+  # disable-library-validation here only; everything else is exactly what release.sh signs with.
+  ENT="$(mktemp -d)"
+  cp "$ROOT/Resources/Entitlements/"*.entitlements "$ENT/"
+  for E in Helper HelperRenderer; do
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$ENT/$E.entitlements"
+  done
+  SIGN=(codesign --force --options runtime --timestamp=none --sign -)
+  CEF_FW="$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+  while IFS= read -r LIB; do "${SIGN[@]}" "$LIB"; done < <(find "$CEF_FW" -type f -name "*.dylib" -not -path "*/Versions/Current/*")
+  "${SIGN[@]}" "$CEF_FW"
+  for HELPER in "$APP/Contents/Frameworks/"Brick\ Helper*.app; do
+    case "$HELPER" in
+      *"(Renderer)"*) E="HelperRenderer" ;;
+      *"(Plugin)"*)   E="HelperPlugin" ;;
+      *)              E="Helper" ;;
+    esac
+    "${SIGN[@]}" --entitlements "$ENT/$E.entitlements" "$HELPER"
+  done
+  "${SIGN[@]}" --entitlements "$ENT/Brick.entitlements" "$APP"
+  codesign --verify --deep --strict "$APP"
+  "$ROOT/scripts/check-plist.sh" "$APP"
+else
+  echo "→ Ad-hoc signing"
+  SIGN=(codesign --force --sign - --timestamp=none)
+  "${SIGN[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+  for HELPER in "$APP/Contents/Frameworks/"*.app; do "${SIGN[@]}" "$HELPER"; done
+  "${SIGN[@]}" "$APP"
+fi
 
 echo "✓ Built $APP"
 echo "  open \"$APP\"   (or run \"$APP/Contents/MacOS/Brick\" to see logs)"

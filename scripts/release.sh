@@ -44,6 +44,7 @@ for HELPER in "$APP/Contents/Frameworks/"Brick\ Helper*.app; do
 done
 run "${SIGN[@]}" --entitlements "$ENT/Brick.entitlements" "$APP"
 run codesign --verify --deep --strict "$APP"
+run "$ROOT/scripts/check-plist.sh" "$APP"  # purpose strings and the signed entitlements
 
 notarize() {  # notarize <file>
   run xcrun notarytool submit "$1" --keychain-profile "${BRICK_NOTARY_PROFILE:-}" --wait

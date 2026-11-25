@@ -104,7 +104,7 @@ struct LittleHeader: View {
     }
 }
 
-#if DEBUG
+#if BRICK_SMOKE
 extension LittleWindowController {
     var smokeTab: BKTab { tab }
     func smokePromote() { promote() }

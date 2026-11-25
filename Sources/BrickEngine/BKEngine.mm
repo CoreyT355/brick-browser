@@ -296,8 +296,8 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
       command_line->AppendSwitchWithValue("disable-features", features);
       command_line->AppendSwitch("disable-backgrounding-occluded-windows");
     }
-#if DEBUG
-    // Smoke tests: load a local unpacked test extension (debug builds only).
+#if DEBUG || defined(BRICK_SMOKE)
+    // Smoke tests: load a local unpacked test extension (debug and release-smoke builds only).
     const char *testExtension = getenv("BRICK_TEST_EXTENSION");
     if (process_type.empty() && testExtension && *testExtension)
       command_line->AppendSwitchWithValue("load-extension", testExtension);
@@ -465,6 +465,16 @@ class BKBaseClient : public CefClient,
     CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(brick::kAdblockMessage);
     msg->GetArgumentList()->SetDictionary(0, BKBlockerState(true));
     frame->SendProcessMessage(PID_RENDERER, msg);
+  }
+  /// A page's renderer died (crash, out of memory, killed). Chromium shows its "Aw, Snap" page; Brick logs it so
+  /// scripts/smoke.sh (which fails on "[brick-crash]") and anyone running Brick from Terminal can see it.
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status, int error_code,
+                                 const CefString &error_string) override {
+    static const char *names[] = {"abnormal", "killed", "crashed", "out of memory", "launch failed", "integrity failure"};
+    const char *name = status >= 0 && status < (int)(sizeof(names) / sizeof(names[0])) ? names[status] : "ended";
+    CefRefPtr<CefFrame> frame = browser ? browser->GetMainFrame() : nullptr;
+    std::string url = frame ? frame->GetURL().ToString() : "";
+    fprintf(stderr, "[brick-crash] page process %s (status %d, code %d) %s\n", name, (int)status, error_code, url.c_str());
   }
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
@@ -1402,6 +1412,9 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
         [_profile bk_context]);
     [self bk_didCreateBrowser:browser];
   }
+  // CreateBrowserSync returns null when Chromium can't create the page (its profile is going away, shutdown):
+  // dereferencing it aborted the app. The tab stays blank and is created again the next time it is shown.
+  if (!_browser) return;
   self.browserView.hidden = NO;
   _browser->GetHost()->SetFocus(true);
 }

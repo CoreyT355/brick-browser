@@ -1,4 +1,5 @@
 .build/
+.build-smoke/
 build/
 third_party/cef/
 third_party/.download/
