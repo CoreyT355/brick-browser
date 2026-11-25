@@ -29,6 +29,7 @@ enum SmokeScenario {
             case "collapsed": collapsed(delegate)
             case "swipe": swipe(delegate)
             case "space-swipe": spaceSwipe(delegate)
+            case "memory": memory(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -394,6 +395,21 @@ enum SmokeScenario {
                 }
             }
         }
+    }
+
+    /// Memory: opens a fixed set of real sites one by one and logs "[smoke] memory step N" after each settles, so
+    /// scripts/measure-memory.sh can read the processes' footprint at each step. Holds 20 s at the end.
+    @MainActor private static func memory(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let sites = ["https://en.wikipedia.org/wiki/Brick", "https://github.com/", "https://www.youtube.com/",
+                     "https://www.nytimes.com/", "https://www.reddit.com/", "https://news.ycombinator.com/"]
+        log("memory step 0 tabs=0")
+        func open(_ i: Int) {
+            guard i < sites.count else { after(20) { log("done"); finish() }; return }
+            target.session.openTab(sites[i])
+            after(12) { log("memory step \(i + 1) tabs=\(i + 1)"); open(i + 1) }
+        }
+        after(8) { open(0) }
     }
 
     /// Two-finger horizontal swipe on the sidebar switches Spaces, docked (with the page focused) and revealed.
