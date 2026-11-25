@@ -287,8 +287,12 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
       // page window, and Chromium's macOS occlusion tracking counts it as covering the page. The page then reports
       // visibilityState "hidden", requestAnimationFrame stops, and timers are throttled, which broke the two-finger
       // back/forward swipe. Brick decides what is visible itself, so turn occlusion tracking off.
+      // Also: every page window's (hidden) Chrome toolbar loads the omnibox's suggestion popup as WebUI pages
+      // (chrome://omnibox-popup.top-chrome), in a renderer of their own: about 75 MB with nothing open. Brick never
+      // shows Chrome's omnibox; with these off Chrome falls back to its native popup, created only when used.
       std::string features = command_line->GetSwitchValue("disable-features").ToString();
-      features += features.empty() ? "MacWebContentsOcclusion" : ",MacWebContentsOcclusion";
+      const char *disabled = "MacWebContentsOcclusion,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIOmniboxFullPopup";
+      features += features.empty() ? disabled : std::string(",") + disabled;
       command_line->AppendSwitchWithValue("disable-features", features);
       command_line->AppendSwitch("disable-backgrounding-occluded-windows");
     }
@@ -737,6 +741,12 @@ class BKClient : public BKBaseClient,
       id<BKTabDelegate> d = tab.delegate;
       if ([d respondsToSelector:@selector(tab:didChangeAudible:playingVideo:inFrame:)])
         [d tab:tab didChangeAudible:audible playingVideo:video inFrame:frameID];
+      return true;
+    }
+    if (message->GetName() == brick::kEditedMessage) {
+      BKTab *tab = tab_;
+      id<BKTabDelegate> d = tab.delegate;
+      if ([d respondsToSelector:@selector(tabDidReceiveTypedInput:)]) [d tabDidReceiveTypedInput:tab];
       return true;
     }
     if (message->GetName() != brick::kOverscrollMessage) return false;
@@ -1670,6 +1680,13 @@ static NSHashTable<NSWindow *> *gPageWindows;
   params->SetBool("awaitPromise", false);
   params->SetBool("returnByValue", false);
   _browser->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
+}
+
+- (void)insertTextAsUser:(NSString *)text {
+  if (!_browser) return;
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetString("text", text.UTF8String);
+  _browser->GetHost()->ExecuteDevToolsMethod(0, "Input.insertText", params);
 }
 
 /// Sends a DevTools method and calls `handler` with its result (once; nil-dict on failure).

@@ -30,6 +30,7 @@ enum SmokeScenario {
             case "swipe": swipe(delegate)
             case "space-swipe": spaceSwipe(delegate)
             case "memory": memory(delegate)
+            case "memory-saver": memorySaver(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -410,6 +411,80 @@ enum SmokeScenario {
             after(12) { log("memory step \(i + 1) tabs=\(i + 1)"); open(i + 1) }
         }
         after(8) { open(0) }
+    }
+
+    /// Memory saver: of three loaded tabs, only the one that is off screen and untyped-in unloads; it reloads its page
+    /// when selected; and a typed-in tab becomes unloadable once its page navigates. The idle clock is simulated by
+    /// passing `now` to unloadIdleTabs.
+    @MainActor private static func memorySaver(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let store = target.store, session = target.session
+        func openAndWait(_ url: String, _ then: @escaping @MainActor (UUID, BKTab) -> Void) {
+            session.openTab(url)
+            var waited = 0.0
+            poll(every: 0.1, until: {
+                waited += 0.1
+                guard let id = session.selectedItemID, let t = store.tabFor(id) else { return false }
+                return waited >= 15 || (t.isLoaded && store.live[id]?.isLoading == false && store.live[id]?.url != nil)
+            }) {
+                guard let id = session.selectedItemID, let t = store.tabFor(id) else { log("no tab"); finish(); return }
+                after(1.0) { then(id, t) }
+            }
+        }
+        var clock = Date()
+        func sweep() -> [UUID] {
+            clock = clock.addingTimeInterval(61)
+            return store.unloadIdleTabs(now: clock, after: 1)
+        }
+        openAndWait("https://example.com/") { typed, typedTab in
+            // Typing into a field: the page reports typed input.
+            typedTab.evaluate(withUserGesture: "document.body.innerHTML = '<input id=i>'; document.getElementById('i').focus()")
+            typedTab.focusPage()
+            after(0.5) {
+                // Through Chromium's input pipeline (trusted events): key presses need Brick to be the active app,
+                // and a test copy launched in the background isn't.
+                typedTab.insertText(asUser: "ab")
+                after(0.7) {
+                    typedTab.evaluate(withUserGesture: "document.title = 'typed:' + document.getElementById('i').value")
+                }
+                after(1.5) {
+                    log("saver typed=\(store.live[typed]?.title ?? "nil")")
+                    openAndWait("https://example.org/") { idle, _ in
+                        openAndWait("https://example.net/") { shown, _ in
+                            _ = sweep()  // starts the clocks
+                            let first = sweep()  // also the starter tab a fresh profile opens with
+                            var ok = store.live[typed]?.title == "typed:ab" && first.contains(idle)
+                                && !first.contains(typed) && !first.contains(shown) && !store.isLoaded(idle)
+                            log("saver unloaded idle=\(first.contains(idle) ? 1 : 0) typed=\(first.contains(typed) ? 1 : 0) "
+                                + "shown=\(first.contains(shown) ? 1 : 0) asleep=\(store.isLoaded(idle) ? 0 : 1)")
+                            session.select(idle)
+                            var waited = 0.0
+                            poll(every: 0.1, until: {
+                                waited += 0.1
+                                return waited >= 15 || (store.isLoaded(idle) && store.live[idle]?.isLoading == false
+                                                        && store.live[idle]?.url != nil)
+                            }) {
+                                log("saver reloaded=\(store.isLoaded(idle) ? 1 : 0) url=\(store.live[idle]?.url ?? "-")")
+                                ok = ok && store.isLoaded(idle) && store.live[idle]?.url == "https://example.org/"
+                                // Navigating the typed-in page drops its typed input: it can unload now.
+                                typedTab.loadURL("https://example.com/")
+                                after(3.0) {
+                                    session.select(shown)
+                                    after(1.0) {
+                                        _ = sweep()
+                                        let second = sweep()
+                                        log("saver after navigation typed=\(second.contains(typed) ? 1 : 0) shown=\(second.contains(shown) ? 1 : 0) "
+                                            + "earlier=\(ok ? 1 : 0)")
+                                        log(ok && second.contains(typed) && !second.contains(shown) ? "done" : "memory saver failed")
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Two-finger horizontal swipe on the sidebar switches Spaces, docked (with the page focused) and revealed.

@@ -60,7 +60,9 @@ scripts/smoke.sh all chrome
 scripts/smoke.sh all alloy
 ```
 
-Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `collapsed`, `swipe`, `space-swipe`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done`.
+Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done`.
+
+`scripts/measure-memory.sh` runs the `memory` scenario (a test copy opens six real sites one by one) and prints the total memory footprint of Brick's processes after each site, as Activity Monitor counts it.
 
 ## Keyboard
 
@@ -96,6 +98,7 @@ Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `li
 - **Split view:** select a tab, ⌘- or ⇧-click a second one, then right-click › Open in Split View (or right-click any tab › Open in Split View with Current Tab). Right-click the split › Separate Tabs (or Tabs › Separate Split) puts them back.
 - **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens a real popup window so `window.opener` works (OAuth / "Sign in with …").
 - **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (Settings > Permissions lists and forgets them). Screen sharing is refused.
+- **Memory saver:** a tab no window has shown for an hour (Settings > General > Unload background tabs after) closes its page and stays in the sidebar, asleep; clicking it reloads its current page. Tabs playing sound or video, or with text you've typed into a field (until the page navigates), stay loaded.
 - **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (2)`), and the Dock's Downloads stack bounces.
 - **JavaScript dialogs:** `alert`, `confirm`, `prompt` and "leave this page?" use native sheets.
 - **Dev keychain:** debug builds set `BrickMockKeychain` so Chromium keeps its cookie key in memory. Without it macOS asks for "Chromium Safe Storage" access after every rebuild (new ad-hoc signature) and the network process blocks until you click Allow. Release builds use the real keychain.

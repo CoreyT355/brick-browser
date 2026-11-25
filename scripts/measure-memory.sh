@@ -3,7 +3,7 @@
 # Usage: scripts/measure-memory.sh [chrome|alloy]
 # Runs the "memory" smoke scenario (throwaway profile under build/smoke/) and, after each site settles, sums the
 # physical footprint (what Activity Monitor's Memory column shows) of every process of build/Brick.app.
-set -euo pipefail
+set -uo pipefail  # not -e: grep -c and vmmap fail harmlessly while processes come and go
 cd "$(dirname "$0")/.."
 ENGINE="${1:-chrome}"
 scripts/smoke.sh memory "$ENGINE" >/dev/null 2>&1 &

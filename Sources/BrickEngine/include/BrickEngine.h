@@ -32,6 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Media activity of one frame (HTML media elements only; Web Audio isn't seen). The delegate
 /// aggregates frames per tab. Main thread.
 - (void)tab:(BKTab *)tab didChangeAudible:(BOOL)audible playingVideo:(BOOL)playingVideo inFrame:(NSString *)frame;
+/// The user typed into a text field or editable element of the page (or one of its frames), so it may hold unsaved
+/// input. Sent at most once per page load and frame. Main thread.
+- (void)tabDidReceiveTypedInput:(BKTab *)tab;
 @end
 
 /// Content blocking with uBlock Origin's filtering engines (GPLv3), run in
@@ -173,6 +176,9 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// Runs JavaScript in the page's main frame as if the user had just interacted (DevTools Runtime.evaluate
 /// with userGesture). Fire and forget.
 - (void)evaluateWithUserGesture:(NSString *)expression;
+/// Types text into the page's focused element through Chromium's input pipeline (DevTools Input.insertText), so the
+/// page sees real, trusted input events. Works while Brick is in the background (smoke tests). Fire and forget.
+- (void)insertTextAsUser:(NSString *)text;
 @property (nonatomic, readonly) BOOL isAudioMuted;
 /// Screenshot of the page via DevTools. `cssRect` is in CSS pixels from the viewport's top-left (a zero-size
 /// rect captures the visible viewport); `fullPage` ignores it and captures the whole document. The completion

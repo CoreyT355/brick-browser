@@ -30,6 +30,10 @@ constexpr const char *kOverscrollMessage = "brick-overscroll";
 /// 2 playing video (bool). A frame that goes away reports false, false.
 constexpr const char *kMediaMessage = "brick-media";
 
+/// Renderer -> browser: the user typed into a text field or editable element of a frame, so the tab may hold
+/// unsaved input (the memory saver leaves it loaded). No arguments; sent at most once per page load and frame.
+constexpr const char *kEditedMessage = "brick-edited";
+
 /// Whether a page host belongs to a boost's site: equal to it, or a subdomain of it. Case-insensitive; a leading
 /// "www." on the host is ignored. An empty site matches nothing.
 inline bool SiteMatches(const std::string &host, const std::string &site) {

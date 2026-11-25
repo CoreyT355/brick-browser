@@ -22,6 +22,13 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(archiveAfterHours, forKey: "settings.archiveAfterHours") }
     }
 
+    /// Memory saver: minutes a tab may stay off screen before its page is unloaded (the row stays, asleep, and
+    /// reloads when shown); 0 means never.
+    static let unloadChoices = [30, 60, 120, 240, 0]
+    @Published var unloadIdleAfterMinutes: Int {
+        didSet { defaults.set(unloadIdleAfterMinutes, forKey: "settings.unloadIdleAfterMinutes") }
+    }
+
     /// Pop playing video out into picture-in-picture when switching away from its tab.
     @Published var autoPictureInPicture: Bool {
         didSet { defaults.set(autoPictureInPicture, forKey: "settings.autoPictureInPicture") }
@@ -67,6 +74,8 @@ final class BrickSettings: ObservableObject {
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
+        let idle = defaults.object(forKey: "settings.unloadIdleAfterMinutes") as? Int ?? 60
+        unloadIdleAfterMinutes = Self.unloadChoices.contains(idle) ? idle : 60
         engine = defaults.string(forKey: "settings.engine").flatMap(BrowserEngineChoice.init(rawValue:)) ?? .chromeStyle
         showExtensionsToolbar = defaults.object(forKey: "settings.showExtensionsToolbar") as? Bool ?? true
         BKEngine.showsExtensionsToolbar = showExtensionsToolbar

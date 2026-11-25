@@ -12,7 +12,14 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Added
+- Memory saver: a tab you haven't looked at for an hour unloads its page and stays in the sidebar, asleep, until you
+  click it. Tabs playing sound or video, or with text you've typed, stay loaded. Settings > General > Unload
+  background tabs after (30 minutes to 4 hours, or never).
+
 ### Changed
+- About 75 MB less memory: Chrome's hidden address bar no longer keeps its suggestion popup loaded in a page process
+  of its own.
 - Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are titled
   "Brick 0.1.0 beta (build)".
 

@@ -102,6 +102,12 @@ struct SettingsView: View {
             }
             Text("Tabs in Today that you haven't touched for this long move to the archive.")
                 .font(.caption).foregroundStyle(.secondary)
+            Picker("Unload background tabs after", selection: $settings.unloadIdleAfterMinutes) {
+                ForEach(BrickSettings.unloadChoices, id: \.self) { Text(Self.label(forMinutes: $0)).tag($0) }
+            }
+            Text("Saves memory: a tab you haven't looked at for this long closes its page and stays in the sidebar, "
+                 + "asleep, until you click it. Tabs playing sound or video, or with text you've typed, stay loaded.")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("Automatic Picture in Picture", isOn: $settings.autoPictureInPicture)
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -141,6 +147,15 @@ struct SettingsView: View {
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
             DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+
+    static func label(forMinutes m: Int) -> String {
+        switch m {
+        case 0: "Never"
+        case 60: "1 hour"
+        case let m where m % 60 == 0: "\(m / 60) hours"
+        default: "\(m) minutes"
         }
     }
 

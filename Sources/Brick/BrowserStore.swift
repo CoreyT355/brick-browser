@@ -354,6 +354,7 @@ final class BrowserStore: NSObject, ObservableObject {
         tabs[id] = tab
         tabProfiles[id] = LiveProfile(id: desired)
         idsByTab[ObjectIdentifier(tab)] = id
+        startIdleSweep()
         return tab
     }
 
@@ -576,6 +577,8 @@ final class BrowserStore: NSObject, ObservableObject {
         live[id] = nil
         media[id] = nil
         tabProfiles[id] = nil
+        hiddenSince[id] = nil
+        typedInput.remove(id)
         tab.close()
         objectWillChange.send()  // rows show "open" vs "asleep" from `tabs`, which isn't published
     }
@@ -735,6 +738,41 @@ final class BrowserStore: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Memory saver
+
+    /// When each loaded tab was last seen on screen (or last busy). Runtime only: after a relaunch every tab
+    /// starts asleep anyway.
+    private var hiddenSince: [UUID: Date] = [:]
+    /// Tabs whose page has typed, possibly unsaved input (cleared when the page navigates).
+    private var typedInput: Set<UUID> = []
+    private var idleTimer: Timer?
+
+    /// Starts the once-a-minute memory-saver sweep the first time this store opens a page.
+    private func startIdleSweep() {
+        guard idleTimer == nil, persistent || isPrivate else { return }  // preview stores never sweep
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.unloadIdleTabs() }
+    }
+
+    /// Memory saver: unloads every loaded tab that no window has shown for `minutes` (0 = never). Tabs on screen,
+    /// playing sound or video, or holding typed input don't count as idle; their clock starts when that ends.
+    /// The rows stay in the sidebar, asleep, and reload their current page when shown. Returns the unloaded ids.
+    @discardableResult
+    func unloadIdleTabs(now: Date = Date(), after minutes: Int = BrickSettings.shared.unloadIdleAfterMinutes) -> [UUID] {
+        guard minutes > 0 else { hiddenSince = [:]; return [] }
+        let shown = sessions.reduce(into: Set<UUID>()) { $0.formUnion($1.shownTabIDs) }
+        var unloaded: [UUID] = []
+        for (id, tab) in tabs where tab.isLoaded {
+            let busy = shown.contains(id) || typedInput.contains(id)
+                || live[id]?.isAudible == true || live[id]?.isPlayingVideo == true
+            if busy { hiddenSince[id] = nil; continue }
+            guard let since = hiddenSince[id] else { hiddenSince[id] = now; continue }
+            if now.timeIntervalSince(since) >= Double(minutes) * 60 { unloaded.append(id) }
+        }
+        for id in unloaded { unload(id) }
+        hiddenSince = hiddenSince.filter { tabs[$0.key] != nil }
+        return unloaded
+    }
+
     func closeAll(completion: @escaping () -> Void) {
         saveNow()
         BKEngine.closeAllTabs(completion: completion)
@@ -843,6 +881,7 @@ extension BrowserStore: BKTabDelegate {
         idsByTab[ObjectIdentifier(tab)] = item.id
         tab.delegate = self
         live[item.id] = LiveTabState(title: title, url: url)
+        startIdleSweep()
         return item.id
     }
 
@@ -863,6 +902,7 @@ extension BrowserStore: BKTabDelegate {
     func tabDidStartNavigation(_ tab: BKTab) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].blocked = 0
+        typedInput.remove(id)
         media[id] = nil
         live[id]?.isAudible = false
         live[id]?.isPlayingVideo = false
@@ -875,6 +915,11 @@ extension BrowserStore: BKTabDelegate {
         media[id] = state
         live[id, default: LiveTabState()].isAudible = state.isAudible
         live[id]?.isPlayingVideo = state.isPlayingVideo
+    }
+
+    func tabDidReceiveTypedInput(_ tab: BKTab) {
+        guard let id = id(for: tab) else { return }
+        typedInput.insert(id)
     }
 
     /// The speaker button: mutes or unmutes the whole tab.
@@ -899,5 +944,7 @@ extension BrowserStore: BKTabDelegate {
         tabs[id] = nil
         idsByTab[ObjectIdentifier(tab)] = nil
         live[id] = nil
+        hiddenSince[id] = nil
+        typedInput.remove(id)
     }
 }

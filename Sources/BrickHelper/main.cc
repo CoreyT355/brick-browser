@@ -179,6 +179,39 @@ static const char kMediaScript[] = R"JS((function () {
   });
 })();)JS";
 
+/// window.__brickEdited(): tells the browser process the user typed into this frame (see kEditedScript).
+class EditedHandler : public CefV8Handler {
+ public:
+  bool Execute(const CefString &name, CefRefPtr<CefV8Value> object, const CefV8ValueList &args,
+               CefRefPtr<CefV8Value> &retval, CefString &exception) override {
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    CefRefPtr<CefFrame> frame = ctx ? ctx->GetFrame() : nullptr;
+    if (frame) frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(brick::kEditedMessage));
+    return true;
+  }
+  IMPLEMENT_REFCOUNTING(EditedHandler);
+};
+
+// Reports, once, the first real keystroke into a text field, text area or editable element, so the memory saver
+// never unloads a tab with a half-written comment or form. Scripted (untrusted) input events don't count.
+static const char kEditedScript[] = R"JS((function () {
+  var send = globalThis.__brickEdited;
+  try { delete globalThis.__brickEdited; } catch (e) {}
+  if (typeof send !== 'function') return;
+  function editable(t) {
+    if (!t || t.nodeType !== 1) return false;
+    if (t.isContentEditable || t.tagName === 'TEXTAREA') return true;
+    if (t.tagName !== 'INPUT') return false;
+    return !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(t.type || '');
+  }
+  function onInput(e) {
+    if (!e.isTrusted || !editable(e.composedPath ? e.composedPath()[0] : e.target)) return;
+    window.removeEventListener('input', onInput, true);
+    send();
+  }
+  window.addEventListener('input', onInput, true);
+})();)JS";
+
 // Passive wheel listener. Reports the horizontal delta (sign flipped: fingers right = positive = back)
 // only when nothing under the pointer can scroll that way. Never calls preventDefault.
 static const char kOverscrollScript[] = R"JS((function () {
@@ -254,6 +287,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
       CefRefPtr<CefV8Value> r;
       CefRefPtr<CefV8Exception> e;
       context->Eval(kMediaScript, "brick://media", 0, r, e);
+    }
+    // Unsaved-input reporter for the memory saver: every frame (comment boxes often live in iframes).
+    {
+      context->GetGlobal()->SetValue("__brickEdited", CefV8Value::CreateFunction("__brickEdited", new EditedHandler()),
+                                     V8_PROPERTY_ATTRIBUTE_DONTENUM);
+      CefRefPtr<CefV8Value> r;
+      CefRefPtr<CefV8Exception> e;
+      context->Eval(kEditedScript, "brick://edited", 0, r, e);
     }
     // Swipe-to-navigate reporter: top-level frame only, independent of the ad blocker.
     if (frame->IsMain()) {
