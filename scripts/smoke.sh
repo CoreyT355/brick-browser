@@ -109,6 +109,26 @@ if [ "$SCENARIO" = "all" ]; then
   run_scenario cookies-set "$ENGINE" "$shared" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL cookies-set"; cat /tmp/smoke-all.out; }
   run_scenario cookies-check "$ENGINE" "$shared" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL cookies-check"; cat /tmp/smoke-all.out; }
   grep -q "default cookie=1 named cookie=1" /tmp/smoke-all.out || { failed=1; echo "FAIL cookies persisted"; }
+  # Brick stores no passwords, cards or addresses (BKProfile bk_applyBrickPreferences): every Chrome-style profile
+  # the cookie runs used must have Chrome's password saving and autofill off.
+  if [ "$ENGINE" = "chrome" ]; then
+    echo "== credential storage off ($ENGINE)"
+    python3 -I - "$shared/Chromium" <<'EOF2' || { failed=1; echo "FAIL credential storage is not off"; }
+import glob, json, sys
+files = glob.glob(sys.argv[1] + "/*/Preferences")
+bad = []
+for f in files:
+    p = json.load(open(f))
+    a = p.get("autofill", {})
+    values = {"credentials_enable_service": p.get("credentials_enable_service"),
+              "credentials_enable_autosignin": p.get("credentials_enable_autosignin"),
+              "autofill.profile_enabled": a.get("profile_enabled"),
+              "autofill.credit_card_enabled": a.get("credit_card_enabled")}
+    bad += [f"{f.split('/')[-2]}: {k}={v}" for k, v in values.items() if v is not False]
+print("\n".join(bad) if bad else f"{len(files)} profiles: passwords, cards and addresses off")
+sys.exit(1 if bad or len(files) < 2 else 0)
+EOF2
+  fi
   [ "$failed" = 0 ] && echo "all scenarios passed ($ENGINE)"
   exit "$failed"
 fi

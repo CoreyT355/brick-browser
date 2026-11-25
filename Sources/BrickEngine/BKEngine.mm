@@ -324,6 +324,9 @@ class BKBrowserApp : public CefApp, public CefBrowserProcessHandler {
 /// Whether the profile can host browsers: false until CEF has finished creating its Chrome profile (asynchronous for
 /// every non-default profile). Browsers created before that fail.
 - (BOOL)bk_ready;
+/// Turns off Chrome's own password saving and form autofill in this profile (see the implementation). Call on the
+/// main thread before creating a browser in it; it runs once per profile and launch.
+- (void)bk_applyBrickPreferences;
 /// Runs the block on the main thread once the profile is ready (immediately if it already is).
 - (void)bk_whenReady:(void (^)(void))block;
 /// Nil for the default profile (the global context).
@@ -977,6 +980,7 @@ class BKContextHandler : public CefRequestContextHandler {
   BOOL _ephemeral;
   BOOL _isDefault;
   BOOL _ready;
+  BOOL _preferencesApplied;
   NSMutableArray<void (^)(void)> *_waiting;
 }
 
@@ -1024,6 +1028,32 @@ class BKContextHandler : public CefRequestContextHandler {
 }
 
 - (BOOL)bk_ready { return _isDefault || _ready; }
+
+/// Brick doesn't store passwords, payment cards or addresses: people use a password manager's extension (1Password,
+/// Bitwarden, Apple's iCloud Passwords) instead. Chrome style runs Chrome's own password manager and autofill, whose
+/// "Save password?" prompt would otherwise save into the profile with no Brick screen to see or delete what it holds.
+/// The preferences are set again on every launch, so turning them back on in chrome://settings doesn't last. The
+/// Classic engine has no such preferences (HasPreference is false) and nothing to turn off.
+- (void)bk_applyBrickPreferences {
+  if (_preferencesApplied) return;
+  CefRefPtr<CefRequestContext> context = _isDefault ? CefRequestContext::GetGlobalContext() : [self bk_context];
+  if (!context) return;
+  _preferencesApplied = YES;
+  static const char *off[] = {
+      "credentials_enable_service",    // offer to save passwords (and passkeys) in Chrome's password manager
+      "credentials_enable_autosignin",  // sign in automatically with saved credentials
+      "autofill.profile_enabled",       // save and fill addresses
+      "autofill.credit_card_enabled",   // save and fill payment cards
+  };
+  for (const char *name : off) {
+    if (!context->HasPreference(name) || !context->CanSetPreference(name)) continue;
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetBool(false);
+    CefString error;
+    if (!context->SetPreference(name, value, error))
+      NSLog(@"Brick: could not turn off %s in profile %@: %s", name, _identifier, error.ToString().c_str());
+  }
+}
 
 - (void)bk_whenReady:(void (^)(void))block {
   if ([self bk_ready]) { block(); return; }
@@ -1406,6 +1436,7 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
     info.SetAsChild((__bridge CefWindowHandle)_view,
                     CefRect(0, 0, (int)NSWidth(b), (int)NSHeight(b)));
     CefBrowserSettings browserSettings;
+    [_profile bk_applyBrickPreferences];
     _client = new BKClient(self);
     CefRefPtr<CefBrowser> browser = CefBrowserHost::CreateBrowserSync(
         info, _client, _pendingURL.UTF8String, browserSettings, BKBlockerState(true),
@@ -1435,6 +1466,7 @@ static NSWindow *BKMainWindowFor(NSWindow *window) {
     if (!_view.window) return;  // must be in a window to create
     _pageCreating = YES;
     CefBrowserSettings browserSettings;
+    [_profile bk_applyBrickPreferences];
     _client = new BKClient(self);
     // The slim Chrome toolbar strip is the home of extension buttons and the Extensions menu. The type is fixed at
     // creation, so changing the setting applies to tabs opened afterwards. BRICK_CHROME_TOOLBAR=location tries the

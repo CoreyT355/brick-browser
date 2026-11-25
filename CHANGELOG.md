@@ -32,6 +32,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - A crash in the Classic engine when Chromium couldn't create a page (it now stays blank and loads the next time it
   is shown).
 
+### Security
+- Brick no longer offers to save passwords, payment cards or addresses: Chrome's built-in password manager and
+  autofill are off in every profile. Use a password manager's extension (1Password, Bitwarden, iCloud Passwords).
+
 ## Build 112 — 0.1.0 — 2026-11-24
 
 ### Added
