@@ -35,6 +35,7 @@ enum SmokeScenario {
             case "soak": soak(delegate)
             case "credentials": credentials(delegate)
             case "viewport": viewport(delegate)
+            case "drag-areas": dragAreas(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -571,6 +572,59 @@ enum SmokeScenario {
                             finish()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Which parts of the window move it (MainWindowController.dragArea), with the sidebar docked and collapsed: every
+    /// margin outside the page does, the page, the resize band at the window's edges, tab rows and the header's New
+    /// Folder spot do not, and the blank part of the space header starts a drag once the pointer moves.
+    @MainActor private static func dragAreas(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        var ok = true
+        func expect(_ label: String, _ x: CGFloat, _ fromTop: CGFloat, _ want: String) {
+            let got = controller.smokeDragArea(x: x, fromTop: fromTop)
+            log("drag-areas \(label) (\(Int(x)),\(Int(fromTop))): \(got)\(got == want ? "" : " (expected \(want))")")
+            if got != want { ok = false }
+        }
+        func check(_ mode: String) {
+            let size = controller.smokeRootSize
+            guard let card = controller.smokeCardFrame else { ok = false; log("drag-areas \(mode): no card"); return }
+            // Points halfway into each margin (the card frame is measured from the top, like fromTop).
+            expect("\(mode) top margin", card.midX, card.minY / 2, "drag")
+            expect("\(mode) right margin", (card.maxX + size.width) / 2, card.midY, "drag")
+            expect("\(mode) bottom margin", card.midX, (card.maxY + size.height) / 2, "drag")
+            if mode == "collapsed" { expect("\(mode) left margin", card.minX / 2 + 1.5, card.midY, "drag") }
+            expect("\(mode) page", card.midX, card.midY, "none")
+            expect("\(mode) right edge", size.width - 1, card.midY, "none")
+            expect("\(mode) bottom edge", card.midX, size.height - 1, "none")
+            expect("\(mode) left edge", 1, card.midY, "none")
+        }
+        if !controller.smokeSidebarVisible { controller.smokeToggleSidebar() }
+        openAndWait(target, "https://example.com/") { _, _ in
+            after(1.5) {
+                check("docked")
+                let size = controller.smokeRootSize
+                expect("docked toolbar gap", 125, 10, "drag")
+                expect("docked sidebar toggle", 88, 10, "none")
+                expect("docked reload button", 230, 10, "none")
+                expect("docked traffic lights", 20, 10, "none")
+                expect("docked tab row", 120, size.height * 0.6, "none")
+                if let header = controller.smokeHeaderFrame() {
+                    expect("docked header blank", header.minX + 30, header.midY, "header")
+                    expect("docked header button", header.maxX + 10, header.midY, "none")
+                } else {
+                    ok = false; log("drag-areas: no space header in the main window")
+                }
+                controller.smokeToggleSidebar()
+                after(1.5) {
+                    check("collapsed")
+                    expect("collapsed top-left", 20, 4, "drag")
+                    log(ok ? "done" : "drag-areas mismatch")
+                    finish()
                 }
             }
         }

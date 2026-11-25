@@ -17,6 +17,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
   click it. Tabs playing sound or video, or with text you've typed, stay loaded. Settings > General > Unload
   background tabs after (30 minutes to 4 hours, or never).
 - Continuity Camera: sites can use an iPhone as a camera.
+- More of the window moves it: every margin around the page (top, sides and bottom) with the sidebar shown, and
+  the blank part of the space name row (it still opens Edit Space on a double-click). The outer edges still resize.
 
 ### Changed
 - macOS explains why Brick asks for access to the Downloads folder, and declares location access the way newer
@@ -27,6 +29,7 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
   "Brick 0.1.0 beta (build)".
 
 ### Fixed
+- The empty part of the sidebar's top row (between the sidebar button and back/forward/reload) didn't move the window.
 - Collapsing or showing the sidebar while Brick's window was covered or the display was asleep could leave the
   animation unfinished, so the sidebar didn't appear from the screen edge until the window was seen again.
 - A crash in the Classic engine when Chromium couldn't create a page (it now stays blank and loads the next time it

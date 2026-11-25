@@ -261,6 +261,7 @@ struct SidebarView: View {
                     .padding(.trailing, 6)  // where it sat inside the padded row before
             }
         }
+        .background(SpaceHeaderDragMarker())  // its blank part moves the window (MainWindowController.dragArea)
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
         .onTapGesture(count: 2) { if !store.isPrivate { editingSpaceID = space.id } }
@@ -700,6 +701,41 @@ struct Favicon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+/// Marks the space header's area for window dragging. It takes no clicks (SwiftUI keeps the header's tap, double-click,
+/// hover button and menu); the window controller looks up its frame and starts a drag once the pointer moves.
+struct SpaceHeaderDragMarker: NSViewRepresentable {
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private static let markers = NSHashTable<Marker>.weakObjects()
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        Self.markers.add(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: Marker, context: Context) {}
+
+    /// Frames (window coordinates) of the headers shown in a window, minus the trailing New Folder button's spot.
+    @MainActor static func frames(in window: NSWindow) -> [NSRect] {
+        markers.allObjects.compactMap { marker in
+            guard marker.window === window, !marker.isHiddenOrHasHiddenAncestor, marker.alphaValue > 0.01 else { return nil }
+            var frame = marker.convert(marker.bounds, to: nil)
+            frame.size.width -= IconButton.size + 12
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            // Clipped by a scroll view (the header scrolled away) or a space page swiped off screen.
+            frame = frame.intersection(marker.convert(marker.visibleRect, to: nil))
+            return frame.isEmpty ? nil : frame
+        }
+    }
+
+    @MainActor static func contains(_ point: NSPoint, in window: NSWindow) -> Bool {
+        frames(in: window).contains { $0.contains(point) }
     }
 }
 

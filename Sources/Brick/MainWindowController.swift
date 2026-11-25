@@ -610,49 +610,80 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Window dragging
 
     private var dragMonitor: Any?
+    /// A mouse-down on the blank part of the space header, kept until the pointer moves (window drag) or lifts.
+    private var headerMouseDown: NSEvent?
 
-    /// The window moves only when dragged by the top bar: the empty part of the sidebar's toolbar row
-    /// and the strip above the page. Everything else, tab rows included, is left alone.
+    /// What a mouse-down at a point would do: move the window, start a deferred drag from the space header (its
+    /// clicks, double-click and menu stay SwiftUI's until the pointer moves), or nothing.
+    enum DragArea: String { case drag, header, none }
+
+    /// The window moves when dragged by any margin outside the page (top bar, sides, bottom), by the empty part of
+    /// the sidebar's toolbar row, and by the blank part of the space header. Tab rows, controls and the page itself
+    /// are left alone, as is a thin band at the left, right and bottom edges so macOS edge resizing keeps working.
     private func installWindowDrag() {
-        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, self.startWindowDrag(event) else { return event }
-            return nil
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return event }
+            switch event.type {
+            case .leftMouseDown:
+                self.headerMouseDown = nil
+                guard let window = self.window, event.window === window else { return event }
+                switch self.dragArea(at: event.locationInWindow) {
+                case .drag:
+                    if event.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: event) }
+                    return nil
+                case .header:
+                    if event.clickCount == 1 { self.headerMouseDown = event }
+                    return event
+                case .none:
+                    return event
+                }
+            case .leftMouseDragged:
+                guard let down = self.headerMouseDown, let window = self.window, event.window === window else { return event }
+                let a = down.locationInWindow, b = event.locationInWindow
+                guard hypot(b.x - a.x, b.y - a.y) > 3 else { return event }
+                self.headerMouseDown = nil
+                window.performDrag(with: down)
+                return nil
+            default:
+                self.headerMouseDown = nil
+                return event
+            }
         }
     }
 
-    private func startWindowDrag(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, !window.styleMask.contains(.fullScreen) else { return false }
-        let point = event.locationInWindow
+    /// Thin band along the left, right and bottom window edges that stays with macOS for resizing.
+    static let resizeBand: CGFloat = 3
+
+    func dragArea(at point: NSPoint) -> DragArea {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return .none }
+        let width = root.bounds.width
         let fromTop = root.bounds.height - point.y
+        if point.x < Self.resizeBand || point.x > width - Self.resizeBand || point.y < Self.resizeBand { return .none }
         let progress = root.sidebarProgress
+        // The edge panel floats over the page while it is revealed: leave everything to it.
+        if progress == 0 && root.revealProgress > 0 { return .none }
         let sidebarEdge = root.sidebarWidth * progress
-        let inBar: Bool
-        if progress == 0, let card = root.webCard {
-            // Collapsed: the margin around the page (any side) moves the window, as in Arc.
-            inBar = !card.frame.contains(root.convert(point, from: nil)) && root.revealProgress == 0
-        } else if root.side == .left {
-            let clearOfControls = root.toggleFrame.maxX + 2  // traffic lights and the toggle
-            if point.x < sidebarEdge {
-                // Sidebar toolbar row: between the toggle and back/forward/reload (about 100pt wide).
-                inBar = fromTop < root.chromeHeight && point.x > clearOfControls && point.x < sidebarEdge - 100
-            } else {
-                // The strip above the page (taller when the sidebar is collapsed).
-                let cardTop = root.inset
-                inBar = fromTop < cardTop && point.x > clearOfControls
+        // Traffic lights plus the sidebar's own toggle, which sits where the collapsed bar starts.
+        let clearOfToggle = root.toggleFrame.minX + IconButton.size + 2
+        let inSidebar = progress > 0 && (root.side == .left ? point.x < sidebarEdge : point.x >= width - sidebarEdge)
+        if inSidebar {
+            if fromTop < root.chromeHeight {
+                // Toolbar row: between the toggle and back/forward/reload (about 100pt wide).
+                if root.side == .left {
+                    return point.x > clearOfToggle && point.x < sidebarEdge - 100 ? .drag : .none
+                }
+                let sidebarLeft = width - sidebarEdge
+                return point.x > sidebarLeft + 8 + CollapsedChromeBar.height + 4 && point.x < width - 100 ? .drag : .none
             }
-        } else {
-            let sidebarLeft = root.bounds.width - sidebarEdge
-            if progress > 0, point.x >= sidebarLeft {
-                // Sidebar toolbar row: after the toggle, before back/forward/reload.
-                inBar = fromTop < root.chromeHeight && point.x > sidebarLeft + 8 + CollapsedChromeBar.height + 4 && point.x < root.bounds.width - 100
-            } else {
-                // The strip left of the sidebar and above the page; the collapsed chrome bar sits at its right end.
-                inBar = progress > 0 && fromTop < 34 && point.x > root.lightsMaxX + 2
-            }
+            return SpaceHeaderDragMarker.contains(point, in: window) ? .header : .none
         }
-        guard inBar else { return false }
-        if event.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: event) }
-        return true
+        if let card = root.webCard, card.frame.contains(root.convert(point, from: nil)) { return .none }
+        // The traffic lights (and, left side, the toggle beside them while the sidebar slides) are in the top bar.
+        if progress > 0, fromTop < max(root.chromeHeight, 34) {
+            let clearOfControls = root.side == .left ? clearOfToggle : root.lightsMaxX + 2
+            if point.x <= clearOfControls { return .none }
+        }
+        return .drag
     }
 
     // MARK: Trackpad gestures
@@ -1440,6 +1471,21 @@ final class PanelLights: NSView {
 #if BRICK_SMOKE
 /// What the "overlays" smoke scenario inspects (SmokeScenario.swift).
 extension MainWindowController {
+    /// "drag-areas" scenario: what a mouse-down at a point (window coordinates, measured from the top) would do.
+    func smokeDragArea(x: CGFloat, fromTop: CGFloat) -> String {
+        dragArea(at: NSPoint(x: x, y: root.bounds.height - fromTop)).rawValue
+    }
+
+    /// The space header's frame in window coordinates (y measured from the top), if it is in the main window.
+    func smokeHeaderFrame() -> NSRect? {
+        guard let window, let frame = SpaceHeaderDragMarker.frames(in: window).first else { return nil }
+        return NSRect(x: frame.minX, y: root.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Window content size, for picking points in the margins.
+    var smokeRootSize: NSSize { root.bounds.size }
+    var smokeCardFrame: NSRect? { root.webCard?.frame }
+
     /// Whether the overlay window is above the tab's page window (Alloy has no page window: always true).
     func smokeOverlayAbovePage() -> Bool {
         guard usesOverlay, let overlay = overlayWindow, let page = shownTab?.pageWindow else { return true }
