@@ -22,6 +22,7 @@ enum SmokeScenario {
             case "split": split(delegate)
             case "extensions": extensions(delegate)
             case "extension-popup": extensionPopup(delegate)
+            case "eyedropper": eyedropper(delegate)
             case "cookies-set": cookiesSet(delegate)
             case "cookies-check": cookiesCheck(delegate)
             case "peek": peek(delegate)
@@ -225,7 +226,9 @@ enum SmokeScenario {
     @MainActor private static func extensionPopup(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
         guard BKEngine.usesChromeStyle else { log("popup=skipped (classic engine)"); log("done"); finish(); return }
-        openAndWait(target, "https://example.com/") { _, tab in
+        // Another tab first: every Brick tab is a Chrome window of its own, and the extension must see this one.
+        openAndWait(target, "https://example.org/") { _, _ in
+        openAndWait(target, "https://example.com/") { id, tab in
             func popups() -> [NSWindow] { (tab.pageWindow?.childWindows ?? []).filter(\.isVisible) }
             func toolbarShown() -> Int { tab.hiddenToolbarHeight > 0 ? 1 : 0 }
             // BRICK_SMOKE_FRONT=1 (smoke.sh brings the test copy to the front first): click as a person would, in
@@ -238,7 +241,14 @@ enum SmokeScenario {
                 poll(every: 0.1, until: { waited += 0.1; return !popups().isEmpty || waited >= 15 }) {
                     let open = popups()
                     log("popup opened=\(open.isEmpty ? 0 : 1) after=\(String(format: "%.1f", waited))s")
-                    open.forEach { $0.close() }
+                    // The popup reports what it sees in the page's title (Tests/SmokeExtension/popup.js).
+                    var reported = 0.0
+                    poll(every: 0.1, until: {
+                        reported += 0.1
+                        return (target.store.live[id]?.title ?? "").hasPrefix("popup:") || reported >= 6
+                    }) {
+                    log("extension saw \(target.store.live[id]?.title ?? "nothing")")
+                    popups().forEach { $0.close() }
                     after(1.5) {
                         log("after close toolbar shown=\(toolbarShown())")
                         _ = tab.pressToolbarExtensionNamed("Brick Smoke Popup", index: 0)
@@ -259,6 +269,31 @@ enum SmokeScenario {
                         }
                         }
                     }
+                    }
+                }
+            }
+        }
+        }
+    }
+
+    /// The page EyeDropper API (colour pickers use it): opened with a user gesture, it must start the system colour
+    /// sampler, which the scenario cancels after a moment (AbortError), not fail at once (unsupported).
+    @MainActor private static func eyedropper(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        openAndWait(target, "https://example.com/") { id, tab in
+            after(1.0) {
+                tab.evaluate(withUserGesture: """
+                    if (!window.EyeDropper) { document.title = 'eyedropper: missing'; } else {
+                      const ac = new AbortController(); setTimeout(() => ac.abort(), 800);
+                      new EyeDropper().open({ signal: ac.signal }).then(
+                        r => { document.title = 'eyedropper: picked ' + r.sRGBHex; },
+                        e => { document.title = 'eyedropper: ' + e.name + ' ' + e.message; });
+                    }
+                    """)
+                after(3.0) {
+                    log("\(target.store.live[id]?.title ?? "no title")")
+                    log("done")
+                    finish()
                 }
             }
         }
