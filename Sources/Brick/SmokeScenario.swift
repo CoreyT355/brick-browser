@@ -34,6 +34,7 @@ enum SmokeScenario {
             case "crash-check": crashCheck(delegate)
             case "soak": soak(delegate)
             case "credentials": credentials(delegate)
+            case "viewport": viewport(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -516,6 +517,63 @@ enum SmokeScenario {
                 }
             } }
         } }
+    }
+
+    /// The page's viewport is the visible card: window.innerWidth / innerHeight (CSS px at zoom 0) match the card's
+    /// size, with the sidebar shown and collapsed, and nothing is laid out wider than the card. BRICK_VIEWPORT_URL
+    /// picks the page (default example.com) and the overflow line names what sticks out past the right edge, if
+    /// anything (a page's own layout can be wider than a narrow viewport: the Chrome Web Store's is, in Chrome too).
+    @MainActor private static func viewport(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        let url = ProcessInfo.processInfo.environment["BRICK_VIEWPORT_URL"] ?? "https://example.com/"
+        var ok = true
+        func measure(_ label: String, _ tab: BKTab, then: @escaping @MainActor () -> Void) {
+            let card = tab.view.bounds.size
+            let page = tab.pageWindow?.frame.size ?? .zero
+            tab.evaluate(withUserGesture: "document.title = ['vp', innerWidth, innerHeight, document.documentElement.clientWidth, "
+                         + "document.documentElement.scrollWidth, devicePixelRatio, visualViewport ? visualViewport.width : 0, "
+                         + "outerWidth, screen.width].join(' ')")
+            // The outermost elements that reach past the viewport's right edge, for diagnosis.
+            tab.evaluate(withUserGesture: """
+                window.__bkWide = [...document.querySelectorAll('body *')].filter(e => {
+                  const r = e.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1 &&
+                    !(e.parentElement && e.parentElement.getBoundingClientRect().right > innerWidth + 1); })
+                  .slice(0, 6).map(e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+                    return e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/).slice(0,2).join('.') : '')
+                      + ' left=' + Math.round(r.left) + ' w=' + Math.round(r.width) + ' minW=' + cs.minWidth + ' pos=' + cs.position; });
+                """)
+            after(0.8) {
+                let id = target.session.selectedItemID
+                let title = id.flatMap { target.store.live[$0]?.title } ?? ""
+                let parts = title.split(separator: " ").dropFirst().compactMap { Double($0) }
+                tab.evaluate(withUserGesture: "document.title = 'wide ' + window.__bkWide.join(' | ')")
+                after(0.5) {
+                    log("viewport \(label) overflow: \(id.flatMap { target.store.live[$0]?.title } ?? "")")
+                }
+                log("viewport \(label): card=\(Int(card.width))x\(Int(card.height)) pageWindow=\(Int(page.width))x\(Int(page.height)) "
+                    + "toolbar=\(Int(tab.hiddenToolbarHeight)) page=\(title.dropFirst(3))")
+                if parts.count >= 2, abs(parts[0] - card.width) > 2 || abs(parts[1] - card.height) > 2 {
+                    ok = false; log("viewport \(label): innerWidth x innerHeight differs from the card")
+                }
+                after(0.6) { then() }
+            }
+        }
+        if !controller.smokeSidebarVisible { controller.smokeToggleSidebar() }
+        openAndWait(target, url) { _, tab in
+            after(2.0) {
+                measure("docked", tab) {
+                    controller.smokeToggleSidebar()
+                    after(1.5) {
+                        measure("collapsed", tab) {
+                            log(ok ? "done" : "viewport mismatch")
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Self-test for scripts/smoke.sh's crash detection: crashes a page's renderer (Chromium's chrome://crash), then
