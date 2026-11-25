@@ -7,7 +7,7 @@ Embedded Framework).
 
 ## Install
 
-Brick is in **beta** until 1.0: expect rough edges, and keep another browser around. Releases are marked as pre-releases.
+Brick is in **beta** until 1.0: expect rough edges, and keep another browser around. The newest build is always at [releases/latest](https://github.com/CoreyT355/brick-browser/releases/latest).
 
 Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page (the repository is private for now, so you need access to it), open it and drag Brick to Applications. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
 
@@ -215,10 +215,10 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 7. Publish on GitHub: push, then create a release tagged with the version and build, attaching the DMG, with the build's changelog section as its notes (GPLv3: the source for each published DMG must stay available, which the tag does):
 
    ```bash
-   P="$PWD/build/Brick.app/Contents/Info.plist"; B=$(defaults read "$P" CFBundleVersion); C=$(defaults read "$P" BrickCommit); V=$(defaults read "$P" CFBundleShortVersionString); CH=$(defaults read "$P" BrickReleaseChannel 2>/dev/null); scripts/changelog-release.sh notes "$B" > build/notes.md && gh release create "v$V-build.$B" build/Brick.dmg --target "$(git rev-parse "$C")" --title "Brick $V${CH:+ $CH} ($B)" --notes-file build/notes.md ${CH:+--prerelease}
+   P="$PWD/build/Brick.app/Contents/Info.plist"; B=$(defaults read "$P" CFBundleVersion); C=$(defaults read "$P" BrickCommit); V=$(defaults read "$P" CFBundleShortVersionString); CH=$(defaults read "$P" BrickReleaseChannel 2>/dev/null); scripts/changelog-release.sh notes "$B" > build/notes.md && gh release create "v$V-build.$B" build/Brick.dmg --target "$(git rev-parse "$C")" --title "Brick $V${CH:+ $CH} ($B)" --notes-file build/notes.md --latest
    ```
 
-   While `BrickReleaseChannel` in `Resources/Info.plist` is `beta`, the title says beta and the release is marked as a pre-release; empty that key at 1.0. The tag is `v<version>-build.<build>` on the commit the DMG was built from (GitHub needs its full hash). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
+   While `BrickReleaseChannel` in `Resources/Info.plist` is `beta`, the title says beta; empty that key at 1.0. Releases are not marked as GitHub pre-releases: every build is a beta, and GitHub never makes a pre-release "Latest", which would break `…/releases/latest` and the direct download link `…/releases/latest/download/Brick.dmg`. Use the pre-release flag only for a beta channel next to a stable one. The tag is `v<version>-build.<build>` on the commit the DMG was built from (GitHub needs its full hash). Brick > Check for Updates… opens the Releases page (`BrickReleasesURL` in `Resources/Info.plist`).
 
 ## Known gaps / next steps
 

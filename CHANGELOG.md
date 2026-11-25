@@ -13,8 +13,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ## Unreleased
 
 ### Changed
-- Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are published as
-  pre-releases titled "Brick 0.1.0 beta (build)".
+- Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are titled
+  "Brick 0.1.0 beta (build)".
 
 ## Build 112 — 0.1.0 — 2026-11-24
 
