@@ -39,7 +39,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ### Security
 - Brick no longer offers to save passwords, payment cards or addresses: Chrome's built-in password manager and
   autofill are off in every profile, and stay off if Chrome's settings page or an extension switches them on. Use
-  a password manager's extension (1Password, Bitwarden, iCloud Passwords).
+  a password manager's extension (1Password, Bitwarden). Apple's iCloud Passwords extension can't work in Brick:
+  macOS lets only browsers Apple recognises start its helper app.
 
 ## Build 112 — 0.1.0 — 2026-11-24
 
