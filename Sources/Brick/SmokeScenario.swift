@@ -228,7 +228,11 @@ enum SmokeScenario {
         openAndWait(target, "https://example.com/") { _, tab in
             func popups() -> [NSWindow] { (tab.pageWindow?.childWindows ?? []).filter(\.isVisible) }
             func toolbarShown() -> Int { tab.hiddenToolbarHeight > 0 ? 1 : 0 }
-            after(1.0) {
+            // BRICK_SMOKE_FRONT=1 (smoke.sh brings the test copy to the front first): click as a person would, in
+            // the active app, where Chrome closes a popup when its browser window becomes active again.
+            let front = ProcessInfo.processInfo.environment["BRICK_SMOKE_FRONT"] == "1"
+            after(front ? 5.0 : 1.0) {
+                log("active=\(NSApp.isActive ? 1 : 0)")
                 _ = tab.pressToolbarExtensionNamed("Brick Smoke Popup", index: 7)
                 var waited = 0.0
                 poll(every: 0.1, until: { waited += 0.1; return !popups().isEmpty || waited >= 15 }) {
