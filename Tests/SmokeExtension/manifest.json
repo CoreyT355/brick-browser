@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Brick Smoke Popup",
+  "version": "1.0",
+  "description": "Test extension for scripts/smoke.sh: a toolbar button with a popup. Its fixed key gives it the ID lnpilleohjicgekfbeblhcdopfljmnhe.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvJKRpUuLfbzAw3SWmNn5Z1puc9GnsbUn9HDfiKqroQzGbevVKf4FrqF4wkbJDwc61l+of33m0ohDwu00nNzEYpAqynt1jANaypHSu/Suwc7wd9V3275ERDMW8D4Ds8b9bzuChVObrkJ5iwBEJ6OylGWNF1ZYosqrhUtQeW/YjTFR/8pFnVFOmiQz8tg2qbunQ7YGTCFJUd6dxBBIvu4C93MH2VXo4kYFhkv8fA1xRJjrEhldn9ybKkgwFH6Fg+9e5Wm3BNr2+qOXh3eqinFX6PE5kfATvlxeIi2kSyl1Bmdfha7P+0QBsVi6HQkg51zymjxRAl7kNe9XBlsUU5RuWwIDAQAB",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Brick Smoke Popup"
+  }
+}

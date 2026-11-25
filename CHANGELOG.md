@@ -26,6 +26,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - Brick is labelled beta until 1.0: About Brick reads "Brick 0.1.0 beta (build)", and releases are titled
   "Brick 0.1.0 beta (build)".
 
+- Clicking an extension in the sidebar finds Chrome's matching button by name anywhere in Chrome's hidden toolbar,
+  and waits longer for it to appear. When an extension's popup doesn't open, Brick says why in the system log
+  (Console, subsystem dev.brick.Brick, category extensions).
+
 ### Fixed
 - Collapsing or showing the sidebar while Brick's window was covered or the display was asleep could leave the
   animation unfinished, so the sidebar didn't appear from the screen edge until the window was seen again.

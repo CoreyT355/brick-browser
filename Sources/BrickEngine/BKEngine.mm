@@ -1,6 +1,7 @@
 // BrickEngine implementation: CEF <-> Objective-C.
 // All CEF browser-process callbacks used here arrive on the UI thread, which on
 // macOS is the main thread, so we call straight into AppKit/Swift.
+#import <os/log.h>
 #import "BrickEngine.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -1384,24 +1385,64 @@ static id BKAXFindToolbar(id el, int depth) {
   return nil;
 }
 
-/// The pinned extension buttons: the toolbar's extensions container is the last group made only of pop-up buttons,
-/// and its last button is the Extensions (puzzle-piece) menu.
+static NSString *BKAXName(id el) {
+  NSString *title = [el respondsToSelector:@selector(accessibilityTitle)] ? [el accessibilityTitle] : nil;
+  if (title.length) return title;
+  NSString *label = [el respondsToSelector:@selector(accessibilityLabel)] ? [el accessibilityLabel] : nil;
+  return label ?: @"";
+}
+
+/// Every pop-up button under `el` (extension buttons are pop-up buttons), in order.
+static void BKAXCollectPopUps(id el, int depth, NSMutableArray *out) {
+  if (!el || depth > 8) return;
+  if ([BKAXRole(el) isEqualToString:NSAccessibilityPopUpButtonRole]) [out addObject:el];
+  for (id child in BKAXChildren(el)) BKAXCollectPopUps(child, depth + 1, out);
+}
+
+static BOOL BKAXContainsRole(id el, NSString *role, int depth) {
+  if (!el || depth > 8) return NO;
+  if ([BKAXRole(el) isEqualToString:role]) return YES;
+  for (id child in BKAXChildren(el)) if (BKAXContainsRole(child, role, depth + 1)) return YES;
+  return NO;
+}
+
+/// A one-line outline of the toolbar's accessibility tree (roles and names), for the log when a button isn't found.
+static NSString *BKAXOutline(id el, int depth) {
+  if (!el) return @"(no toolbar)";
+  NSString *role = [BKAXRole(el) stringByReplacingOccurrencesOfString:@"AX" withString:@""] ?: @"?";
+  NSString *name = BKAXName(el);
+  NSMutableString *out = [NSMutableString stringWithFormat:@"%@%@", role, name.length ? [@":" stringByAppendingString:name] : @""];
+  NSArray *kids = depth < 6 ? BKAXChildren(el) : @[];
+  if (kids.count) {
+    NSMutableArray *parts = [NSMutableArray array];
+    for (id child in kids) [parts addObject:BKAXOutline(child, depth + 1)];
+    [out appendFormat:@"[%@]", [parts componentsJoinedByString:@", "]];
+  }
+  return out;
+}
+
+static os_log_t BKExtensionsLog() {
+  static os_log_t log = os_log_create("dev.brick.Brick", "extensions");
+  return log;
+}
+
+/// The pinned extension buttons: the toolbar's extensions container is the group (not the location bar, which has
+/// the address field) with the most pop-up buttons, and its last pop-up button is the Extensions (puzzle-piece) menu.
+/// Other items Chrome may put in it (a site-access request button, separators) are skipped.
 - (NSArray *)bk_extensionButtons {
   if (!_pageWindow) return @[];
   id toolbar = BKAXFindToolbar(_pageWindow.contentView, 0);
   NSArray *container = nil;
   for (id child in BKAXChildren(toolbar)) {
     if (![BKAXRole(child) isEqualToString:NSAccessibilityGroupRole]) continue;
-    NSArray *kids = BKAXChildren(child);
-    if (kids.count == 0) continue;
-    BOOL allPopUps = YES;
-    for (id k in kids) allPopUps = allPopUps && [BKAXRole(k) isEqualToString:NSAccessibilityPopUpButtonRole];
-    if (allPopUps) container = kids;
+    if (BKAXContainsRole(child, NSAccessibilityTextFieldRole, 0)) continue;
+    NSMutableArray *popUps = [NSMutableArray array];
+    BKAXCollectPopUps(child, 0, popUps);
+    if (popUps.count >= MAX(container.count, 1)) container = popUps;
   }
   if (container.count < 2) return @[];
   return [container subarrayWithRange:NSMakeRange(0, container.count - 1)];
 }
-
 
 - (BOOL)pressToolbarExtensionNamed:(NSString *)name index:(NSInteger)index {
   if (!_toolbar || !_pageWindow) return NO;
@@ -1411,45 +1452,71 @@ static id BKAXFindToolbar(id el, int depth) {
   return YES;
 }
 
-/// The toolbar's accessibility tree fills in shortly after it is shown: retry for up to half a second.
+/// The toolbar's accessibility tree fills in shortly after it is shown: retry for up to a second and a half. The
+/// button is matched by name anywhere in the toolbar, else by its position among the pinned buttons.
 - (void)bk_pressExtensionNamed:(NSString *)name index:(NSInteger)index attempt:(int)attempt use:(NSInteger)use {
   if (use != _toolbarUse) return;
-  NSArray *buttons = [self bk_extensionButtons];
+  id toolbar = BKAXFindToolbar(_pageWindow.contentView, 0);
+  NSMutableArray *all = [NSMutableArray array];
+  BKAXCollectPopUps(toolbar, 0, all);
   id button = nil;
-  for (id b in buttons) {
-    NSString *title = [b respondsToSelector:@selector(accessibilityTitle)] ? [b accessibilityTitle] : nil;
-    if (name.length && [title.lowercaseString hasPrefix:name.lowercaseString]) { button = b; break; }
+  for (id b in all) {
+    if (name.length && [BKAXName(b).lowercaseString hasPrefix:name.lowercaseString]) { button = b; break; }
   }
+  NSArray *buttons = [self bk_extensionButtons];
   if (!button && index >= 0 && index < (NSInteger)buttons.count) button = buttons[index];
+  static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
   if (!button) {
     __weak BKTab *weakSelf = self;
-    if (attempt < 10) {
+    if (attempt < 30) {
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         [weakSelf bk_pressExtensionNamed:name index:index attempt:attempt + 1 use:use];
       });
     } else {
+      NSString *outline = BKAXOutline(toolbar, 0);
+      os_log_error(BKExtensionsLog(), "no toolbar button for extension \"%{public}@\" (index %ld): %{public}@",
+                   name, (long)index, outline);
+      if (debug) NSLog(@"[page] no extension button \"%@\" (index %ld): %@", name, (long)index, outline);
       [self bk_setToolbarShown:NO];
     }
     return;
   }
   BOOL pressed = [button respondsToSelector:@selector(accessibilityPerformPress)] && [button accessibilityPerformPress];
-  static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
+  os_log(BKExtensionsLog(), "pressed toolbar button \"%{public}@\" for extension \"%{public}@\": %d (attempt %d)",
+         BKAXName(button), name, pressed, attempt);
   if (debug) NSLog(@"[page] extension button \"%@\" pressed=%d (attempt %d)", name, pressed, attempt);
   [self bk_collapseToolbarWhenIdle:use since:CACurrentMediaTime()];
 }
 
-/// Collapses the toolbar again once no popup (a child window of the page window) is open.
+/// Collapses the toolbar again once no popup (a child window of the page window) is open: when the popup closes, or
+/// 0.6 s after the press if none has opened by then (a popup may still open later; Chrome places it in the card).
+/// Logs when the popup opens and how long it stayed open, or that none opened within 15 s.
 - (void)bk_collapseToolbarWhenIdle:(NSInteger)use since:(CFTimeInterval)start {
+  [self bk_watchToolbarPopup:use since:start openedAt:0];
+}
+
+- (void)bk_watchToolbarPopup:(NSInteger)use since:(CFTimeInterval)start openedAt:(CFTimeInterval)openedAt {
   if (use != _toolbarUse) return;
+  CFTimeInterval now = CACurrentMediaTime();
   BOOL popupOpen = NO;
   for (NSWindow *child in _pageWindow.childWindows) popupOpen = popupOpen || child.isVisible;
-  if (!popupOpen && CACurrentMediaTime() - start > 0.6) {
+  if (popupOpen && openedAt == 0) {
+    openedAt = now;
+    os_log(BKExtensionsLog(), "extension popup opened %.1f s after the press", now - start);
+  } else if (!popupOpen && openedAt > 0) {
+    os_log(BKExtensionsLog(), "extension popup closed after %.1f s open", now - openedAt);
     [self bk_setToolbarShown:NO];
     return;
+  } else if (!popupOpen && now - start > 0.6) {
+    [self bk_setToolbarShown:NO];
+    if (now - start > 15) {
+      os_log_error(BKExtensionsLog(), "no extension popup opened within 15 s of the press");
+      return;
+    }
   }
   __weak BKTab *weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    [weakSelf bk_collapseToolbarWhenIdle:use since:start];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (popupOpen ? 250 : 100) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [weakSelf bk_watchToolbarPopup:use since:start openedAt:openedAt];
   });
 }
 

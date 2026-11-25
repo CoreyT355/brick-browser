@@ -20,6 +20,13 @@ run_scenario() {  # scenario engine [data-dir]
 
   local envs=(BRICK_SMOKE="$scenario" BRICK_SUPPORT_DIR="$dir" BRICK_PAGE_DEBUG=1)
   [ "$engine" = "alloy" ] && envs+=(BRICK_CHROME_STYLE=0)
+  if [ "$scenario" = "extension-popup" ]; then
+    # The test extension (its fixed key gives it this ID), loaded unpacked and pinned to Chrome's toolbar beforehand.
+    envs+=(BRICK_TEST_EXTENSION="$PWD/Tests/SmokeExtension")
+    mkdir -p "$dir/Chromium/Default"
+    [ -f "$dir/Chromium/Default/Preferences" ] ||
+      echo '{"extensions":{"pinned_extensions":["lnpilleohjicgekfbeblhcdopfljmnhe"]}}' >"$dir/Chromium/Default/Preferences"
+  fi
   local started
   started="$(date +%s)"
   env "${envs[@]}" "$PWD/build/Brick.app/Contents/MacOS/Brick" >"$log" 2>&1 &
@@ -117,7 +124,7 @@ ENGINE="${2:-chrome}"
 
 if [ "$SCENARIO" = "all" ]; then
   failed=0
-  for s in basic focus overlays split peek peek-esc little extensions collapsed swipe space-swipe memory-saver viewport; do
+  for s in basic focus overlays split peek peek-esc little extensions extension-popup collapsed swipe space-swipe memory-saver viewport; do
     echo "== $s ($ENGINE)"
     run_scenario "$s" "$ENGINE" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL $s"; cat /tmp/smoke-all.out; }
   done
