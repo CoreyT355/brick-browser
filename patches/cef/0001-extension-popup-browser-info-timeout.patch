@@ -1,0 +1,77 @@
+Brick patch: answer the renderer's browser-info request for extension popups at once.
+
+Chrome-style CEF hosts extension popups, side panels and offscreen documents in Chrome's
+ExtensionHost, never in a CefBrowser. Their renderer asks the browser process for its CefBrowser
+(GetNewBrowserInfo, a sync IPC), nothing answers, and after kNewBrowserInfoResponseTimeoutMs
+(2000 ms) CEF logs "Timeout of new browser info response" and replies "no browser". The popup
+appears ~2 s after the click.
+
+CheckExcludedNewBrowserInfoOnUIThread already answers early for excluded frames, but only for
+frames that belong to a CefBrowserInfo, which these never do. This adds the missing case: a frame
+with no CefBrowserInfo whose view type is an extension host gets the timeout's answer
+(CancelNewBrowserInfoResponse) right away. (A first version that only extended
+IsExcludedFrameHost compiled but changed nothing, for that reason.)
+
+Applies inside chromium/src/cef (CEF 143, branch 7499).
+
+diff --git a/libcef/browser/browser_info_manager.cc b/libcef/browser/browser_info_manager.cc
+index 6e80c0f4e..e25b74b5c 100644
+--- a/libcef/browser/browser_info_manager.cc
++++ b/libcef/browser/browser_info_manager.cc
+@@ -21,6 +21,12 @@
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
++#include "extensions/buildflags/buildflags.h"
++
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++#include "extensions/browser/view_type_utils.h"
++#include "extensions/common/mojom/view_type.mojom.h"
++#endif
+ 
+ namespace {
+ 
+@@ -43,6 +49,24 @@ void TranslatePopupFeatures(const blink::mojom::WindowFeatures& webKitFeatures,
+ 
+ CefBrowserInfoManager* g_info_manager = nullptr;
+ 
++// Brick: true for frames that Chrome's ExtensionHost owns (extension popups,
++// side panels and offscreen documents). No CefBrowser is ever created for
++// them, so a GetNewBrowserInfo request from their renderer can only end in
++// the 2 s timeout below.
++bool IsExtensionHostFrame(content::RenderFrameHost* rfh) {
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++  switch (extensions::GetViewType(content::WebContents::FromRenderFrameHost(rfh))) {
++    case extensions::mojom::ViewType::kExtensionPopup:
++    case extensions::mojom::ViewType::kExtensionSidePanel:
++    case extensions::mojom::ViewType::kOffscreenDocument:
++      return true;
++    default:
++      break;
++  }
++#endif
++  return false;
++}
++
+ }  // namespace
+ 
+ CefBrowserInfoManager::PendingPopup::~PendingPopup() {
+@@ -441,6 +465,18 @@ void CefBrowserInfoManager::CheckExcludedNewBrowserInfoOnUIThread(
+     g_info_manager->ContinueNewBrowserInfo(global_token, browser_info,
+                                            /*is_excluded=*/true);
+   }
++
++  // Brick: give extension-hosted frames the same answer the timeout would
++  // (no browser) right away, instead of after 2 s. This is what made an
++  // extension's popup appear ~2 s after its button was clicked.
++  if (!browser_info && IsExtensionHostFrame(rfh)) {
++    base::AutoLock lock_scope(g_info_manager->browser_info_lock_);
++    auto it = g_info_manager->pending_new_browser_info_map_.find(global_token);
++    if (it != g_info_manager->pending_new_browser_info_map_.end()) {
++      CancelNewBrowserInfoResponse(it->second.get());
++      g_info_manager->pending_new_browser_info_map_.erase(it);
++    }
++  }
+ }
+ 
+ void CefBrowserInfoManager::ContinueNewBrowserInfo(

@@ -349,7 +349,9 @@ static NSString *BKPermissionPhrase(uint32_t mask) {
   if (mask & CEF_PERMISSION_TYPE_KEYBOARD_LOCK) [parts addObject:@"take over your keyboard"];
   if (mask & CEF_PERMISSION_TYPE_LOCAL_FONTS) [parts addObject:@"see the fonts you have installed"];
   if (mask & CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT) [parts addObject:@"manage windows on your displays"];
+#if CHROME_VERSION_MAJOR >= 147  // CEF_PERMISSION_TYPE_SENSORS
   if (mask & CEF_PERMISSION_TYPE_SENSORS) [parts addObject:@"use your motion sensors"];
+#endif
   return [parts componentsJoinedByString:@" and "];
 }
 
@@ -358,7 +360,11 @@ static const uint32_t kPromptedPermissions =
     CEF_PERMISSION_TYPE_GEOLOCATION | CEF_PERMISSION_TYPE_NOTIFICATIONS | CEF_PERMISSION_TYPE_CLIPBOARD |
     CEF_PERMISSION_TYPE_CAMERA_STREAM | CEF_PERMISSION_TYPE_MIC_STREAM | CEF_PERMISSION_TYPE_MIDI_SYSEX |
     CEF_PERMISSION_TYPE_KEYBOARD_LOCK | CEF_PERMISSION_TYPE_LOCAL_FONTS |
-    CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT | CEF_PERMISSION_TYPE_SENSORS;
+    CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT
+#if CHROME_VERSION_MAJOR >= 147  // CEF_PERMISSION_TYPE_SENSORS
+    | CEF_PERMISSION_TYPE_SENSORS
+#endif
+    ;
 
 static void BKAskPermission(CefRefPtr<CefBrowser> browser, NSString *origin, NSString *phrase,
                             void (^decide)(BOOL allow)) {
@@ -1156,7 +1162,11 @@ class BKContextHandler : public CefRequestContextHandler {
     keep->ClearCertificateExceptions(new BKBlockCompletion(done));
   };
   void (^afterCookies)(void) = ^{
+#if CHROME_VERSION_MAJOR >= 144  // CefRequestContext::ClearHttpCache
     keep->ClearHttpCache(new BKBlockCompletion(afterCache));
+#else
+    afterCache();  // CEF 143 has no ClearHttpCache: the HTTP cache is left as is
+#endif
   };
   CefRefPtr<CefCookieManager> cookies = keep->GetCookieManager(nullptr);
   if (!cookies || !cookies->DeleteCookies("", "", new BKCookiesDeleted(afterCookies))) afterCookies();

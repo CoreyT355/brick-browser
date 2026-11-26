@@ -1,0 +1,52 @@
+Brick patch: answer the renderer's browser-info request for extension popups at once.
+
+Chrome-style CEF hosts extension popups, side panels and offscreen documents in Chrome's
+ExtensionHost, never in a CefBrowser. Their renderer asks the browser process for its CefBrowser
+(GetNewBrowserInfo, a sync IPC), nothing answers, and after kNewBrowserInfoResponseTimeoutMs
+(2000 ms) CEF logs "Timeout of new browser info response" and replies "no browser". The popup
+appears ~2 s after the click. This treats those view types as excluded frames, which gives the
+renderer the same "no browser" answer (CefExcludedView) without the wait.
+
+Applies inside chromium/src/cef (CEF 158.0.3, branch 8127).
+
+--- a/libcef/browser/browser_info_manager.cc
++++ b/libcef/browser/browser_info_manager.cc
+@@ -26,6 +26,12 @@
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/common/url_constants.h"
++#include "extensions/buildflags/buildflags.h"
++
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++#include "extensions/browser/view_type_utils.h"
++#include "extensions/common/mojom/view_type.mojom.h"
++#endif
+ 
+ namespace {
+ 
+@@ -649,7 +655,25 @@
+   const bool is_print_preview_dialog = IsPrintPreviewDialog(web_contents);
+   if (is_print_preview_dialog) {
+     return true;
++  }
++
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++  // Brick: extension popups, side panels and offscreen documents are hosted
++  // by Chrome's ExtensionHost, never by a CefBrowser. Without this the
++  // renderer's GetNewBrowserInfo request for them waits for the 2 s timeout
++  // above and then gets the same "no browser" answer, so an extension's popup
++  // appears ~2 s after its button is clicked. Answer at once instead.
++  if (!CefBrowserHostBase::GetBrowserForHost(rfh)) {
++    switch (extensions::GetViewType(web_contents)) {
++      case extensions::mojom::ViewType::kExtensionPopup:
++      case extensions::mojom::ViewType::kExtensionSidePanel:
++      case extensions::mojom::ViewType::kOffscreenDocument:
++        return true;
++      default:
++        break;
++    }
+   }
++#endif
+ 
+   return false;
+ }
