@@ -244,6 +244,7 @@ final class MiscLogicTests: XCTestCase {
     func testAboutLine() {
         XCTAssertEqual(engineVersionLine(cefVersion: "158.0.3+g8c29be2+chromium-158.0.8127.18"), "CEF 158.0.3 · Chromium 158.0.8127.18")
         XCTAssertEqual(engineVersionLine(cefVersion: ""), "CEF unknown")
+        XCTAssertEqual(engineVersionLine(cefVersion: "Chromium 143.0.7499.193 (Brick engine, no CEF)"), "Chromium 143.0.7499.193")
         XCTAssertEqual(displayVersion("0.1.0", channel: " beta "), "0.1.0 beta")
         XCTAssertEqual(displayVersion("1.0", channel: ""), "1.0")
         let line = aboutVersionLine(appVersion: "0.1.0", build: "112", commit: "abc1234", buildDate: "2026-11-24T12:19:00Z",

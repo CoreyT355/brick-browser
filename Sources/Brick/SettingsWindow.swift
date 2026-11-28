@@ -112,6 +112,10 @@ struct SettingsView: View {
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
                 .font(.caption).foregroundStyle(.secondary)
             Section("Engine") {
+                #if BRICK_CHROMIUM_ENGINE
+                LabeledContent("Engine", value: engineVersionLine(cefVersion: BKEngine.cefVersion()))
+                Text("Brick's own Chromium build. Supports extensions.").font(.caption).foregroundStyle(.secondary)
+                #else
                 Picker("Engine", selection: $settings.engine) {
                     Text("Chrome style (supports extensions)").tag(BrowserEngineChoice.chromeStyle)
                     Text("Classic (no extensions)").tag(BrowserEngineChoice.classic)
@@ -120,6 +124,7 @@ struct SettingsView: View {
                 if (settings.engine == .chromeStyle) != BKEngine.usesChromeStyle {
                     Button("Relaunch Now") { Self.relaunch() }
                 }
+                #endif
             }
             Section("Extensions") {
                 if BKEngine.usesChromeStyle {

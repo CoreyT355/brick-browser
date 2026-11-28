@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs scripted smoke scenarios against build/Brick.app (build it first with scripts/bundle.sh, a debug build).
+# Runs scripted smoke scenarios against build/Brick.app (build it first with scripts/bundle.sh, a debug build), or the
+# app BRICK_APP names (for example Brick on our own Chromium build, <chromium out>/Brick.app).
 # Usage: scripts/smoke.sh <scenario> [chrome|alloy] [data-dir]      (engine defaults to chrome)
 #        scripts/smoke.sh all [chrome|alloy]                        every scenario in turn; fails if any fails
 # Chrome style is Brick's default engine, so "chrome" leaves the engine setting alone; "alloy" forces the classic
@@ -9,6 +10,7 @@
 # are running yourself is left alone. Prints the [smoke] and [page] lines; exits 0 when "[smoke] done" was seen.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+APP="${BRICK_APP:-$PWD/build/Brick.app}"
 
 run_scenario() {  # scenario engine [data-dir]
   local scenario="$1" engine="$2"
@@ -29,8 +31,9 @@ run_scenario() {  # scenario engine [data-dir]
   fi
   local started
   started="$(date +%s)"
-  env "${envs[@]}" "$PWD/build/Brick.app/Contents/MacOS/Brick" >"$log" 2>&1 &
+  env "${envs[@]}" "$APP/Contents/MacOS/Brick" >"$log" 2>&1 &
   local pid=$!
+  [ -n "${BRICK_SMOKE_PIDFILE:-}" ] && echo "$pid" >"$BRICK_SMOKE_PIDFILE"
   # BRICK_SMOKE_FRONT=1: bring the test copy to the front (by its pid, so a Brick you are running is left alone).
   if [ "${BRICK_SMOKE_FRONT:-}" = "1" ]; then
     ( sleep 3; osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" >/dev/null 2>&1 ) &
@@ -102,7 +105,7 @@ EOF
       echo "        $summary"
       found=1
     fi
-  done < <(find "$reports" -maxdepth 1 \( -name 'Brick*.ips' -o -name 'Brick*.crash' \) -print0 2>/dev/null)
+  done < <(find "$reports" -maxdepth 1 \( -name 'Brick*.ips' -o -name 'Brick*.crash' -o -name 'Chromium*.ips' \) -print0 2>/dev/null)
   return "$found"
 }
 

@@ -1,8 +1,12 @@
 import Foundation
 
-/// A human-readable engine line from CEF's version string, e.g. "CEF 158.0.3 · Chromium 158.0.8127.18".
+/// A human-readable engine line from CEF's version string, e.g. "CEF 158.0.3 · Chromium 158.0.8127.18". Brick on
+/// its own Chromium build reports "Chromium <version> (Brick engine, no CEF)": that reads "Chromium <version>".
 func engineVersionLine(cefVersion: String) -> String {
     guard !cefVersion.isEmpty else { return "CEF unknown" }
+    if cefVersion.hasPrefix("Chromium ") {
+        return cefVersion.components(separatedBy: " (").first ?? cefVersion
+    }
     let cef = cefVersion.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? cefVersion
     if let range = cefVersion.range(of: "+chromium-") {
         let chromium = String(cefVersion[range.upperBound...])

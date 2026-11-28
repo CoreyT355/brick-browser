@@ -306,13 +306,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Tabs whose video we popped out ourselves; a PiP window the user opened is never closed for them.
     private var autoPiPTabs = Set<ObjectIdentifier>()
 
-    /// Largest playing video that allows PiP. Sets a page flag once PiP really started, cleared when it ends,
-    /// so exitPiPScript only ever closes a window this feature opened.
+    /// Largest playing video with sound that allows PiP (a muted loop is decoration, like GitHub's home page, not
+    /// something you're watching). Sets a page flag once PiP really started, cleared when it ends, so exitPiPScript
+    /// only ever closes a window this feature opened.
     private static let enterPiPScript = """
     (() => { try {
       if (document.pictureInPictureElement) return;
       const vs = [...document.querySelectorAll('video')].filter(v =>
-        !v.paused && !v.ended && v.videoWidth > 0 && v.videoHeight > 0 && !v.disablePictureInPicture);
+        !v.paused && !v.ended && v.videoWidth > 0 && v.videoHeight > 0 && !v.disablePictureInPicture
+        && !v.muted && v.volume > 0);
       vs.sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight);
       const v = vs[0];
       if (!v) return;

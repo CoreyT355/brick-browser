@@ -38,6 +38,11 @@ enum SmokeScenario {
             case "credentials": credentials(delegate)
             case "viewport": viewport(delegate)
             case "drag-areas": dragAreas(delegate)
+            case "engine-features": engineFeatures(delegate)
+            case "background-tabs": backgroundTabs(delegate)
+            case "idle-site": idleSite(delegate)
+            case "auth-dialog": authDialog(delegate)
+            case "ui-tour": uiTour(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -205,7 +210,7 @@ enum SmokeScenario {
                     after(0.8) {
                         let url = target.store.live[id]?.url ?? ""
                         let manager = target.store.live[id]?.title == "emtrue"
-                        log("extensions page=\(url.hasPrefix("chrome://extensions") && manager ? 1 : 0)")
+                        log("extensions page=\(url.hasPrefix("chrome://extensions") && manager ? 1 : 0) url=\(url) title=\(target.store.live[id]?.title ?? "nil")")
                         log("toolbar=\(tab.chromeToolbarKind)")
                         secondTab()
                     }
@@ -493,7 +498,18 @@ enum SmokeScenario {
                      "https://www.nytimes.com/", "https://www.reddit.com/", "https://news.ycombinator.com/"]
         log("memory step 0 tabs=0")
         func open(_ i: Int) {
-            guard i < sites.count else { after(20) { log("done"); finish() }; return }
+            guard i < sites.count else {
+                after(20) {
+                    // Requests the ad blocker stopped on each site (the shield's count).
+                    let counts = target.store.live.values.compactMap { live -> String? in
+                        guard let host = live.url.flatMap({ URL(string: $0)?.host }) else { return nil }
+                        return "\(host)=\(live.blocked)"
+                    }.sorted()
+                    log("memory blocked \(counts.joined(separator: " "))")
+                    log("done"); finish()
+                }
+                return
+            }
             target.session.openTab(sites[i])
             after(12) { log("memory step \(i + 1) tabs=\(i + 1)"); open(i + 1) }
         }
@@ -992,8 +1008,219 @@ enum SmokeScenario {
         log("page aligned=\(isAligned(tab) ? 1 : 0)")
     }
 
+    /// What the engine shows or does outside the page itself: a page dialog and a permission request as Brick's
+    /// sheets on its window, page capture, a download (into the test copy's folder) and DevTools in a window of its
+    /// own. Written for Brick on its own Chromium build; CEF Brick saves downloads to ~/Downloads, so don't run it
+    /// there.
+    /// UI tour: puts Brick's main views on screen one after another and logs "[smoke] shot <name>" when each is
+    /// ready, then holds it 3 s, so a script outside (screencapture) can photograph every state of each engine.
+    @MainActor private static func uiTour(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController
+        else { log("no main window"); finish(); return }
+        // BRICK_SMOKE_SHOT_HOLD: seconds each state stays on screen (default 3).
+        let hold = Double(ProcessInfo.processInfo.environment["BRICK_SMOKE_SHOT_HOLD"] ?? "") ?? 3
+        func shot(_ name: String, then: @escaping @MainActor () -> Void) {
+            log("shot \(name)"); after(hold, then)
+        }
+        after(4) {
+            shot("start") {
+                openAndWait(target, "https://en.wikipedia.org/wiki/Brick") { _, _ in
+                    after(2) {
+                        shot("page") {
+                            controller.openFind()
+                            after(1) {
+                                shot("find") {
+                                    controller.closeFind()
+                                    delegate.newTab(nil)
+                                    after(1) {
+                                        shot("command-bar") {
+                                            target.window.makeKeyAndOrderFront(nil)  // the command bar hides
+                                            openAndWait(target, "https://news.ycombinator.com/") { second, _ in
+                                                let first = target.store.live.keys.first { $0 != second }
+                                                if let first, let row = target.store.makeSplit([first, second]) {
+                                                    target.session.select(row)
+                                                }
+                                                after(3) {
+                                                    shot("split") {
+                                                        delegate.openSettings(nil)
+                                                        after(1.5) {
+                                                            shot("settings") { log("done"); finish() }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Auth dialog: a page that asks for a user name and password (HTTP authentication) shows Chrome's sign-in
+    /// dialog where you can see it, over Brick's window. Logs "[smoke] auth dialog=<1 if a visible window shows it>"
+    /// and each window Brick has, then cancels it with Escape. Fetches httpbin.org's test page; signs in to nothing.
+    @MainActor private static func authDialog(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        target.session.openTab("https://httpbin.org/basic-auth/brick/smoke")
+        after(6) {
+            let new = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) }
+            for w in new {
+                let parent = w.parent.map { String(describing: type(of: $0)) + ($0.isVisible ? " visible" : " hidden") } ?? "none"
+                log("auth window \(type(of: w)) visible=\(w.isVisible ? 1 : 0) onscreen=\(w.occlusionState.contains(.visible) ? 1 : 0) parent=\(parent) size=\(Int(w.frame.width))x\(Int(w.frame.height))")
+            }
+            // Chrome's dialog is a small views window (NativeWidgetMacNSWindow) inside Brick's window, and every
+            // window it hangs from is shown. CEF's page windows and Brick's own page-sized helper don't count.
+            func chainVisible(_ w: NSWindow) -> Bool {
+                var p: NSWindow? = w
+                while let c = p { if !c.isVisible { return false }; p = c.parent }
+                return true
+            }
+            let shown = new.contains {
+                String(describing: type(of: $0)).contains("NativeWidgetMac") && $0.frame.width < 600
+                    && chainVisible($0) && target.window.frame.contains($0.frame)
+            }
+            log("auth dialog=\(shown ? 1 : 0)")
+            log("shot auth")
+            after(Double(ProcessInfo.processInfo.environment["BRICK_SMOKE_SHOT_HOLD"] ?? "") ?? 3) { log("done"); finish() }
+        }
+    }
+
+    /// Idle site: opens BRICK_SMOKE_URL (default Wikipedia), logs "[smoke] idle shown", after 20 s opens a blank
+    /// page over it and logs "[smoke] idle hidden", then holds 20 s. For measuring a page's CPU from outside.
+    @MainActor private static func idleSite(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let url = ProcessInfo.processInfo.environment["BRICK_SMOKE_URL"] ?? "https://en.wikipedia.org/wiki/Brick"
+        if ProcessInfo.processInfo.environment["BRICK_SMOKE_NO_ADBLOCK"] != nil { target.store.adblock.setEnabled(false) }
+        openAndWait(target, url) { _, _ in
+            log("idle shown")
+            after(20) {
+                openAndWait(target, "https://example.org/") { _, _ in
+                    log("idle hidden")
+                    after(20) { log("done"); finish() }
+                }
+            }
+        }
+    }
+
+    /// Background tabs: a tab you switched away from reports itself hidden and stops drawing (no animation frames),
+    /// as in CEF Brick. Logs "[smoke] background visibility=<state> frames=<n in 1 s>"; hidden and 0 pass.
+    @MainActor private static func backgroundTabs(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let url = ProcessInfo.processInfo.environment["BRICK_SMOKE_URL"] ?? "https://example.com/"
+        openAndWait(target, url) { first, firstTab in
+            firstTab.evaluate(withUserGesture: """
+                window.__frames = 0; (function f() { window.__frames++; requestAnimationFrame(f) })();
+                """)
+            openAndWait(target, "https://example.org/") { _, _ in
+                after(3) {
+                    firstTab.evaluate(withUserGesture: """
+                        const start = window.__frames;
+                        setTimeout(() => document.title = 'vis:' + document.visibilityState + ' frames:' + (window.__frames - start)
+                          + ' playing:' + [...document.querySelectorAll('video')].filter(v => !v.paused).length
+                          + ' pip:' + (document.pictureInPictureElement ? 1 : 0), 1000);
+                        """)
+                    after(2.5) {
+                        let title = target.store.live[first]?.title ?? "-"
+                        let parts = title.replacingOccurrences(of: "vis:", with: "").split(separator: " ")
+                        log("background visibility=\(parts.first ?? "-") \(parts.dropFirst().joined(separator: " ").replacingOccurrences(of: ":", with: "="))")
+                        log("done"); finish()
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private static func engineFeatures(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let window = target.window
+        func texts(_ view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+        }
+        func waitForSheet(_ then: @escaping @MainActor (NSWindow?) -> Void) {
+            var waited = 0.0
+            poll(every: 0.1, until: { waited += 0.1; return waited >= 5 || window.attachedSheet != nil }) {
+                // Let the sheet finish appearing before answering it.
+                after(0.8) { then(window.attachedSheet) }
+            }
+        }
+        openAndWait(target, "https://example.com/") { id, tab in
+            // A page's confirm(): Brick's sheet; OK answers true.
+            tab.evaluate(withUserGesture: "setTimeout(() => { document.title = 'confirm:' + confirm('Brick smoke') }, 0)")
+            waitForSheet { sheet in
+                let words = sheet.map { texts($0.contentView!) } ?? []
+                log("dialog sheet=\(sheet == nil ? 0 : 1) says=\(words.contains { $0.contains("example.com says") } ? 1 : 0)")
+                if !words.contains(where: { $0.contains("example.com says") }) { log("dialog words=\(words)") }
+                if let sheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                after(1.0) {
+                    log("dialog answer=\(target.store.live[id]?.title ?? "-")")
+                    // A permission request (installed fonts: no macOS prompt of its own). Block it.
+                    tab.evaluate(withUserGesture: """
+                        window.queryLocalFonts().then(f => f.length ? 'allowed' : 'blocked', e => e.name).then(r =>
+                          navigator.permissions.query({name: 'local-fonts'}).then(p =>
+                            document.title = 'fonts:' + r + ' state:' + p.state))
+                        """)
+                    waitForSheet { sheet in
+                        let words = sheet.map { texts($0.contentView!) } ?? []
+                        log("permission sheet=\(sheet == nil ? 0 : 1) asks=\(words.contains { $0.contains("fonts") } ? 1 : 0)")
+                        if let sheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+                        after(1.5) {
+                            log("permission answer=\(target.store.live[id]?.title ?? "-")")
+                            tab.captureRegion(.zero, fullPage: false) { image in
+                                log("capture image=\(image == nil ? 0 : 1) width=\(Int(image?.size.width ?? 0))")
+                                download(tab) { devTools(tab) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        func download(_ tab: BKTab, then: @escaping @MainActor () -> Void) {
+            let folder = BrickConfig.supportDirectory.appendingPathComponent("Downloads").path
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            _ = BKProfile.default().setPreferenceValue(folder, forName: "download.default_directory")
+            var done = false
+            let observer = NotificationCenter.default.addObserver(forName: .BKDownloadDidUpdate, object: nil, queue: .main) { note in
+                let info = note.userInfo ?? [:]
+                guard !done, (info["isComplete"] as? Bool) == true else { return }
+                done = true
+                let path = info["fullPath"] as? String ?? ""
+                log("download complete=1 in test folder=\(path.hasPrefix(folder) ? 1 : 0) bytes=\(info["receivedBytes"] ?? 0)")
+            }
+            tab.evaluate(withUserGesture: """
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob(['brick smoke download'], {type: 'text/plain'}));
+                a.download = 'brick-smoke.txt'; document.body.appendChild(a); a.click();
+                """)
+            after(5) {
+                NotificationCenter.default.removeObserver(observer)
+                if !done { log("download complete=0") }
+                then()
+            }
+        }
+        func devTools(_ tab: BKTab) {
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            tab.showDevTools()
+            after(4) {
+                let opened = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+                log("devtools windows=\(opened.count) separate=\(opened.contains { $0 !== window && $0.title.contains("DevTools") } ? 1 : 0)")
+                opened.forEach { $0.performClose(nil) }
+                after(1) { log("done"); finish() }
+            }
+        }
+    }
+
     @MainActor private static func isAligned(_ tab: BKTab) -> Bool {
         guard BKEngine.usesChromeStyle else { return true }
+        // Brick on its own Chromium build (no CEF): the page's view sits inside the tab's view, filling it.
+        if tab.pageWindow == nil, BKEngine.cefVersion().contains("no CEF") {
+            return tab.view.window != nil
+                && tab.view.subviews.contains { !$0.isHidden && $0.frame.equalTo(tab.view.bounds) }
+        }
         guard let page = tab.pageWindow, let host = tab.view.window else { return false }
         var expected = host.convertToScreen(tab.view.convert(tab.view.bounds, to: nil))
         expected.size.height += tab.hiddenToolbarHeight  // Chrome's toolbar sits above the card, masked out

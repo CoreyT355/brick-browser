@@ -20,8 +20,13 @@ AdblockService.configureDirectory()  // before start: renderers need the path
 let cachePath = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
 // The page engine is fixed for the process: the saved Settings choice (Chrome style by default), or the
 // BRICK_CHROME_STYLE=1 / =0 override used by tests.
+#if BRICK_CHROMIUM_ENGINE
+// Brick's own Chromium build has one engine: hosted Chrome tabs, with extensions (the Settings choice is CEF's).
+BKEngine.usesChromeStyle = true
+#else
 BKEngine.usesChromeStyle = resolvedUsesChromeStyle(setting: BrickSettings.shared.engine,
                                                    environment: ProcessInfo.processInfo.environment)
+#endif
 if BKEngine.usesChromeStyle { runChromeStyleMigrationIfNeeded(root: URL(fileURLWithPath: cachePath)) }
 guard BKEngine.start(withCachePath: cachePath) else {
     // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):

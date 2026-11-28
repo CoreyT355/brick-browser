@@ -16,3 +16,5 @@ Native/ubo-engine/node_modules/
 # Kept locally, never published: build blueprints and Arc inspection notes
 handoffs/
 docs/arc-teardown.md
+.build-chromium/
+third_party/cef

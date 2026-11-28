@@ -17,14 +17,48 @@ let cefInclude = CXXSetting.headerSearchPath("../../third_party/cef")
 let uboInclude = CXXSetting.headerSearchPath("../../Native/brick-ubo/include")
 let uboLink: [LinkerSetting] = [.linkedFramework("JavaScriptCore")]
 
+// BRICK_ENGINE=chromium: Brick on our own Chromium build instead of CEF. BrickEngine.h is then implemented inside
+// "Chromium Framework" (chrome/browser/brick/brick_engine_mac.mm in the Chromium patch), which Brick links directly.
+// BRICK_CHROMIUM_FRAMEWORKS is the folder that holds "Chromium Framework.framework".
+let chromiumEngine = ProcessInfo.processInfo.environment["BRICK_ENGINE"] == "chromium"
+let chromiumFrameworks = ProcessInfo.processInfo.environment["BRICK_CHROMIUM_FRAMEWORKS"] ?? ""
+
 let package = Package(
     name: "Brick",
     platforms: [.macOS(.v14)],
-    products: [
-        .executable(name: "Brick", targets: ["Brick"]),
-        .executable(name: "BrickHelper", targets: ["BrickHelper"]),
-    ],
-    targets: [
+    products: chromiumEngine
+        ? [.executable(name: "Brick", targets: ["Brick"])]
+        : [
+            .executable(name: "Brick", targets: ["Brick"]),
+            .executable(name: "BrickHelper", targets: ["BrickHelper"]),
+        ],
+    targets: chromiumEngine ? chromiumTargets : cefTargets,
+    cxxLanguageStandard: .cxx20
+)
+
+var chromiumTargets: [Target] {
+    [
+        .target(
+            name: "BrickEngine",
+            path: "Sources/BrickEngine",
+            sources: ["chromium_stub.m"],
+            linkerSettings: [
+                .unsafeFlags(["-F", chromiumFrameworks, "-framework", "Chromium Framework",
+                              "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
+                .linkedFramework("AppKit"),
+            ]
+        ),
+        .executableTarget(
+            name: "Brick",
+            dependencies: ["BrickEngine"],
+            path: "Sources/Brick",
+            swiftSettings: [.define("BRICK_SMOKE", .when(configuration: .debug)), .define("BRICK_CHROMIUM_ENGINE")]
+        ),
+    ]
+}
+
+var cefTargets: [Target] {
+    [
         .target(
             name: "CEFWrapper",
             path: "third_party/cef/libcef_dll",
@@ -41,6 +75,7 @@ let package = Package(
             name: "BrickEngine",
             dependencies: ["CEFWrapper"],
             path: "Sources/BrickEngine",
+            exclude: ["chromium_stub.m"],
             cxxSettings: [cefInclude, uboInclude],
             linkerSettings: [.linkedLibrary("c++"), .linkedFramework("AppKit")] + uboLink
         ),
@@ -66,6 +101,5 @@ let package = Package(
             path: "Tests/BrickTests",
             resources: [.copy("Fixtures")]
         ),
-    ],
-    cxxLanguageStandard: .cxx20
-)
+    ]
+}
