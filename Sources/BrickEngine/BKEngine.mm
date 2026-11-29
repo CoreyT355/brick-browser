@@ -1329,7 +1329,7 @@ static void BKRoundPageWindow(NSWindow *window, CGFloat hiddenTop);
     _view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _view.wantsLayer = YES;
-    _view.layer.cornerRadius = 10;  // Chromium's composited layer needs its own clip to show the card's rounding
+    _view.layer.cornerRadius = 16;  // Chromium's composited layer needs its own clip to show the card's rounding
     _view.layer.cornerCurve = kCACornerCurveContinuous;
     _view.layer.masksToBounds = YES;
   }
@@ -1657,7 +1657,7 @@ static void BKRoundPageWindow(NSWindow *window, CGFloat hiddenTop) {
     if (!mask) {
       mask = [CALayer layer];
       mask.backgroundColor = NSColor.blackColor.CGColor;
-      mask.cornerRadius = 10;  // the web card's radius (MainWindowController.webCard)
+      mask.cornerRadius = 16;  // the web card's radius (MainWindowController.webCard)
       mask.cornerCurve = kCACornerCurveContinuous;
     }
     mask.frame = visible;
@@ -1811,7 +1811,7 @@ static NSHashTable<NSWindow *> *gPageWindows;
   bv.frame = _view.bounds;
   bv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   bv.wantsLayer = YES;
-  bv.layer.cornerRadius = 10;
+  bv.layer.cornerRadius = 16;
   bv.layer.cornerCurve = kCACornerCurveContinuous;
   bv.layer.masksToBounds = YES;
 }

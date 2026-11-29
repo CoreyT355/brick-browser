@@ -194,7 +194,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         toggleHost.safeAreaRegions = []
         root.sidebarToggle = toggleHost
         webCard.wantsLayer = true
-        webCard.layer?.cornerRadius = 10
+        webCard.layer?.cornerRadius = 16
         webCard.layer?.cornerCurve = .continuous
         webCard.layer?.masksToBounds = true
         webCard.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor

@@ -21,7 +21,7 @@ final class PaneFocusRingView: NSView {
         wantsLayer = true
         layer?.borderWidth = 2
         layer?.borderColor = NSColor.controlAccentColor.cgColor
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 16
         layer?.cornerCurve = .continuous
     }
     required init?(coder: NSCoder) { fatalError() }
