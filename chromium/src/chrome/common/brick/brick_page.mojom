@@ -1,0 +1,36 @@
+// Copyright 2026 The Brick Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module brick.mojom;
+
+import "mojo/public/mojom/base/big_string.mojom";
+
+// Brick's page scripts (chrome/renderer/brick) report to Brick's tab in the
+// browser process, as CEF Brick's renderer helper does with process messages.
+interface PageHost {
+  // The user typed into an editable element of this frame (at most once per
+  // document).
+  Edited();
+
+  // Horizontal wheel movement nothing in the top-level page could scroll
+  // (positive = fingers right = back), for swipe-to-navigate.
+  Overscroll(double delta_x);
+};
+
+// Browser -> each renderer process: what Brick's page scripts need from the
+// browser process, which renderers (sandboxed) can't read from disk. The same
+// state CEF Brick pushes to its renderer helpers.
+interface Renderer {
+  // Sites where ad blocking is off, one host per line (a line "*": blocking
+  // is off everywhere), and the enabled boosts as a JSON array
+  // [{"site": "github.com", "css": "...", "js": "..."}].
+  SetBlockerState(string disabled_hosts, mojo_base.mojom.BigString boosts);
+
+  // uBlock Origin's engine bundle (ubo-engine.js) and its cosmetic and
+  // scriptlet state (the engine's "selfie"). `generation` changes with every
+  // new engine.
+  SetEngine(int32 generation,
+            mojo_base.mojom.BigString bundle,
+            mojo_base.mojom.BigString selfie);
+};
