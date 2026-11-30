@@ -20,8 +20,8 @@ namespace brick {
 void BindPageHost(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::PageHost> receiver);
 
-// Lets Brick open a link the user clicked in Peek instead of in the tab (the
-// CEF engine's OnBeforeBrowse). Nothing unless Chrome runs under Brick's app.
+// Lets Brick open a link the user clicked in Peek instead of in the tab.
+// Nothing unless Chrome runs under Brick's app.
 void AddNavigationThrottles(content::NavigationThrottleRegistry& registry);
 
 }  // namespace brick

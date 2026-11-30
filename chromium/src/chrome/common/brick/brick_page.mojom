@@ -7,7 +7,7 @@ module brick.mojom;
 import "mojo/public/mojom/base/big_string.mojom";
 
 // Brick's page scripts (chrome/renderer/brick) report to Brick's tab in the
-// browser process, as CEF Brick's renderer helper does with process messages.
+// browser process.
 interface PageHost {
   // The user typed into an editable element of this frame (at most once per
   // document).
@@ -19,8 +19,7 @@ interface PageHost {
 };
 
 // Browser -> each renderer process: what Brick's page scripts need from the
-// browser process, which renderers (sandboxed) can't read from disk. The same
-// state CEF Brick pushes to its renderer helpers.
+// browser process, which renderers (sandboxed) can't read from disk.
 interface Renderer {
   // Sites where ad blocking is off, one host per line (a line "*": blocking
   // is off everywhere), and the enabled boosts as a JSON array

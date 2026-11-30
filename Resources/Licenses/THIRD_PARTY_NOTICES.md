@@ -2,10 +2,10 @@
 
 Brick includes or downloads the following third-party software and data.
 
-## Chromium Embedded Framework (CEF) and Chromium
-- Bundled: `Contents/Frameworks/Chromium Embedded Framework.framework`
-- License: BSD 3-Clause (CEF); Chromium and its dependencies under their own licenses. See `CEF-LICENSE.txt` (CEF) and `CEF-CREDITS.html` (Chromium and dependencies) in this folder.
-- Source: https://bitbucket.org/chromiumembedded/cef and https://chromium.googlesource.com/chromium/src
+## Chromium
+- Bundled: `Contents/Frameworks/Chromium Framework.framework`, built from Chromium's source with Brick's changes (the repository's `chromium/` folder).
+- License: BSD 3-Clause (Chromium); its dependencies under their own licenses. See `CHROMIUM-CREDITS.html` in this folder (what `chrome://credits` shows).
+- Source: https://chromium.googlesource.com/chromium/src
 
 ## uBlock Origin (filtering engines and scriptlets)
 - Bundled: `Contents/Resources/Adblock/ubo-engine.js`. This is uBlock Origin's filter parser, network,

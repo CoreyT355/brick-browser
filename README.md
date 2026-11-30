@@ -2,8 +2,8 @@
 
 A Mac browser in the spirit of Arc: vertical sidebar, Spaces, pinned tabs with a
 Today list that auto-archives, a command bar, and a little window for links from
-other apps. It's built as a native Swift/AppKit shell over **CEF** (Chromium
-Embedded Framework).
+other apps. It's a native Swift/AppKit shell over **Brick's own build of Chromium** (Chromium 159
+with Brick's changes from `chromium/`).
 
 ## Install
 
@@ -18,35 +18,51 @@ Brick is built in layers, much like Arc: a Swift shell, a narrow engine API, and
 | Layer | Path | Role |
 |---|---|---|
 | `Brick` | `Sources/Brick` | Swift app: sidebar tree model, Spaces, command bar, windows, menus |
-| `BrickEngine` | `Sources/BrickEngine` | ObjC++ facade over CEF (our "ADK"). `include/BrickEngine.h` is the whole engine API |
-| `CEFWrapper` | `third_party/cef/libcef_dll` | CEF's C++ wrapper, compiled by SwiftPM (no CMake needed) |
-| `BrickHelper` | `Sources/BrickHelper` | Chromium sub-process executable, copied into 5 helper apps; renderers also run cosmetic filtering |
+| `BrickEngine` | `Sources/BrickEngine` | The engine API, `include/BrickEngine.h` (pure Objective-C, our "ADK"). It is implemented inside Chromium itself |
+| Chromium changes | `chromium/` | Brick's files added to Chromium (`chromium/src`: the engine in `chrome/browser/brick/brick_engine_mac.mm`, page scripts in `chrome/renderer/brick`) and `apply-brick.py`, which patches a Chromium checkout. Brick's Swift app links the resulting `Chromium Framework.framework` |
 | `brick-ubo` | `Native/brick-ubo` | Header-only C++ wrapper that runs uBlock Origin's filtering engines in JavaScriptCore |
 | `ubo-engine` | `Native/ubo-engine` | Build inputs for `Resources/Adblock/ubo-engine.js`: adapters that let uBlock Origin's engines (GPLv3) run outside an extension |
 
 ## Build
 
-Requirements (to build only; people using Brick.app need nothing): Xcode 16+ (Swift 6 toolchain), macOS 14+, `jq`, Node (for the ad blocker engine bundle; without it the committed `Resources/Adblock/ubo-engine.js` is used).
+Requirements (to build only; people using Brick.app need nothing): Xcode 16+ (Swift 6 toolchain), macOS 14+, `jq`, Node (for the ad blocker engine bundle; without it the committed `Resources/Adblock/ubo-engine.js` is used), and a Chromium checkout.
+
+**Chromium, once (and after each Chromium update).** Building Chromium needs a full checkout for macOS ([depot_tools](https://chromium.googlesource.com/chromium/tools/depot_tools)): well over 100 GB on disk with a release build, and hours for the first build. Pin the checkout to the version in `chromium/README.md` in `.gclient` (`src.git@159.0.8154.34`), `gclient sync`, and create `out/BrickRelease/args.gn`:
+
+```
+is_debug = false
+is_component_build = false
+symbol_level = 0
+target_cpu = "arm64"
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+dcheck_always_on = false
+generate_about_credits = true
+```
+
+Then apply Brick's changes and build Chromium:
 
 ```bash
-scripts/fetch-cef.sh
+python3 -I chromium/apply-brick.py <chromium>/src
 ```
+
+```bash
+BRICK_OUT=out/BrickRelease chromium/compile-brick.sh chrome
+```
+
+`apply-brick.py` can run again at any time; it exits non-zero naming any anchor it couldn't find, which is the first thing to fix after a Chromium update. `compile-brick.sh` copies `chromium/src` into the checkout before building, so edit Brick's Chromium files in this repository and rebuild with it. Its paths, and the default Chromium output folder in `Package.swift` and the scripts, assume the checkout at `/Volumes/BrickChromium/chromium`; pass another output folder to `scripts/bundle.sh` / `scripts/release.sh` or set `BRICK_CHROMIUM_FRAMEWORKS`.
+
+**Brick.** Builds Brick's Swift app against that Chromium and assembles `build/Brick.app` (a debug build with the smoke harness; `BRICK_APP_NAME=BrickDev` names it `build/BrickDev.app` instead):
 
 ```bash
 scripts/bundle.sh
 ```
 
-To bump uBlock Origin: `scripts/fetch-ubo.sh <release-tag>`, then rebuild.
-
 ```bash
 open build/Brick.app
 ```
 
-`fetch-cef.sh` downloads the latest stable CEF *minimal* distribution for your
-architecture from `cef-builds.spotifycdn.com` (roughly 150–250 MB), checks its
-SHA-1 and unpacks it to `third_party/cef`. Pass a `cef_version` to pin a build.
-
-To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
+To bump uBlock Origin: `scripts/fetch-ubo.sh <release-tag>`, then rebuild. To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 
 ### Unit tests
 
@@ -54,27 +70,25 @@ To see logs, run `build/Brick.app/Contents/MacOS/Brick` directly.
 swift test
 ```
 
-Brick's logic and model without windows or Chromium (a few seconds): gestures, layout, URL and search handling, history, importers, the sidebar store's tree operations, and `Tests/BrickTests/Fixtures/saved`. Those are State.json, History.json, Boosts.json, Downloads.json and Air Traffic rules as published builds write them. Every build must still read them, or people lose their sidebar, history or boosts on update. Never regenerate them to make a test pass: when a saved format changes, add a new fixture and keep the old ones passing.
+Brick's logic and model without windows or Chromium (a few seconds; `Tests/BrickEngineStubs` stands in for the engine classes, which live inside Chromium's framework): gestures, layout, URL and search handling, history, importers, the sidebar store's tree operations, and `Tests/BrickTests/Fixtures/saved`. Those are State.json, History.json, Boosts.json, Downloads.json and Air Traffic rules as published builds write them. Every build must still read them, or people lose their sidebar, history or boosts on update. Never regenerate them to make a test pass: when a saved format changes, add a new fixture and keep the old ones passing.
 
 ### Smoke tests
 
-`scripts/smoke.sh` launches a separate copy of `build/Brick.app` with a throwaway data folder under `build/smoke/` (your real profile is never touched), runs a scripted scenario and prints what it checked. Run every scenario for both engines before a release:
+`scripts/smoke.sh` launches a separate copy of `build/Brick.app` (or the app `BRICK_APP` names) with a throwaway data folder under `build/smoke/` (your real profile is never touched), runs a scripted scenario and prints what it checked. Run every scenario before a release:
 
 ```bash
-scripts/smoke.sh all chrome
+scripts/smoke.sh all
 ```
 
-```bash
-scripts/smoke.sh all alloy
-```
+Keep the screen unlocked and awake while smoke tests or measurements run: macOS stops drawing windows on a locked screen, so pages get no frames and `swipe` fails.
 
-Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `extension-popup`, `eyedropper`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `credentials`, `viewport`, `drag-areas`, `cookies-set` / `cookies-check`, e.g. `scripts/smoke.sh space-swipe chrome`. A scenario passes when it prints `[smoke] done` and leaves no crash behind: smoke.sh also fails a run when a page process died (`[brick-crash]` in the log), when macOS wrote a crash report for the test copy or one of its helpers, or when Brick didn't quit within 15 s. `extension-popup` loads the test extension in `Tests/SmokeExtension` (pinned beforehand) and clicks its button the way the sidebar does: its popup must open, and Chrome's hidden toolbar must collapse again once it closes. `eyedropper` opens the page EyeDropper API (colour pickers use it) and cancels the system colour sampler a moment later. `crash-check` crashes a page on purpose, so it must fail; it checks the crash detection itself and isn't part of `all`.
+Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `extension-popup`, `eyedropper`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `credentials`, `viewport`, `drag-areas`, `cookies-set` / `cookies-check`, `engine-features`, `auth-dialog`, `background-tabs`, e.g. `scripts/smoke.sh space-swipe`. A scenario passes when it prints `[smoke] done` and leaves no crash behind: smoke.sh also fails a run when a page process died (`[brick-crash]` in the log), when macOS wrote a crash report for the test copy or one of its helpers, or when Brick didn't quit within 15 s. `extension-popup` loads the test extension in `Tests/SmokeExtension` (pinned beforehand) and clicks its button the way the sidebar does: its popup must open. `eyedropper` opens the page EyeDropper API (colour pickers use it) and cancels the system colour sampler a moment later. `engine-features` checks a page dialog and a permission request as Brick's sheets, page capture, a download and DevTools in a window of its own; `auth-dialog` an HTTP sign-in dialog; `background-tabs` that a tab you switched away from stops drawing. `crash-check` crashes a page on purpose, so it must fail; it checks the crash detection itself and isn't part of `all`.
 
-To smoke-test what ships, build `scripts/bundle.sh release-smoke`. That's an optimized release build with the smoke harness, signed like a release (hardened runtime, entitlements) with an ad hoc identity, in its own `.build-smoke` folder so the harness never reaches a real release. Then run `scripts/smoke.sh all chrome` as usual. Rebuild with `scripts/bundle.sh` afterwards for a debug build again.
+Release builds have no smoke harness, so test the optimized, signed build by hand (launch it, load a few sites, check ad blocking, a private window and the About panel).
 
 `scripts/soak.sh` runs the `soak` scenario: 10 rounds, about 6 minutes, `BRICK_SOAK_ROUNDS` for more. Each round opens four pages, splits and separates two, Peeks, switches spaces, sleeps and reloads a tab, opens and closes a private window, and closes the round's tabs. The script measures memory and processes after each round, and fails on a crash, or on more than 35% memory growth or more than two extra processes since round 2.
 
-`scripts/check-plist.sh [Brick.app]` checks that every privacy purpose string Chromium may need is in Info.plist, along with the camera, microphone and location entitlements. A page asking for a permission without one crashes Brick at once. `bundle.sh` and `release.sh` run it on every build.
+`scripts/check-plist.sh [Brick.app]` checks that every privacy purpose string Chromium may need is in Info.plist, along with the camera, microphone and location entitlements. A page asking for a permission without one crashes Brick at once. `bundle.sh` runs it on every build, and `release.sh` on the signed app.
 
 `scripts/measure-memory.sh` runs the `memory` scenario (a test copy opens six real sites one by one) and prints the total memory footprint of Brick's processes after each site, as Activity Monitor counts it.
 
@@ -110,11 +124,11 @@ To smoke-test what ships, build `scripts/bundle.sh release-smoke`. That's an opt
 
 - **Search:** text that isn't an address goes to DuckDuckGo by default; Settings > General > Search engine switches to Google or a custom engine (a URL with `%s` where the search terms go).
 - **Split view:** select a tab, ⌘- or ⇧-click a second one, then right-click › Open in Split View (or right-click any tab › Open in Split View with Current Tab). Right-click the split › Separate Tabs (or Tabs › Separate Split) puts them back.
-- **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens a real popup window so `window.opener` works (OAuth / "Sign in with …").
-- **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (Settings > Permissions lists and forgets them). Screen sharing is refused.
+- **Popups:** pages can't open windows or tabs without a user gesture. `target=_blank` and `window.open(url)` open a sidebar tab. `window.open(url, name, "width=…")` opens as a sidebar tab too, with `window.opener` still working, so sign-in flows ("Sign in with …") complete.
+- **Permissions:** location, notifications, clipboard, camera, microphone and similar ask with a native sheet. "Remember until I quit Brick" is session-only (Settings > Permissions lists and forgets them). Screen sharing is left to Chrome's own source picker (not yet tested).
 - **Passwords:** Brick doesn't store passwords, payment cards or addresses. Chrome's own password saving and autofill are switched off in every profile, and switched straight back off if anything (Chrome's settings page, an extension) turns them on. The `credentials` smoke scenario, part of `smoke.sh all`, checks this. Use a password manager's extension instead (1Password, Bitwarden). Apple's iCloud Passwords can't work: macOS only lets browsers Apple recognises start its helper app (see [docs/testing-apple-passwords.md](docs/testing-apple-passwords.md)).
 - **Memory saver:** a tab no window has shown for an hour (Settings > General > Unload background tabs after) closes its page and stays in the sidebar, asleep; clicking it reloads its current page. Tabs playing sound or video, or with text you've typed into a field (until the page navigates), stay loaded.
-- **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (2)`), and the Dock's Downloads stack bounces.
+- **Downloads:** saved to `~/Downloads` without a dialog (names are sanitised; duplicates get ` (1)`, ` (2)`…), and the Dock's Downloads stack bounces.
 - **JavaScript dialogs:** `alert`, `confirm`, `prompt` and "leave this page?" use native sheets.
 - **Dev keychain:** debug builds set `BrickMockKeychain` so Chromium keeps its cookie key in memory. Without it macOS asks for "Chromium Safe Storage" access after every rebuild (new ad-hoc signature) and the network process blocks until you click Allow. Release builds use the real keychain.
 
@@ -122,11 +136,11 @@ To smoke-test what ships, build `scripts/bundle.sh release-smoke`. That's an opt
 
 Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic and scriptlet engines, GPLv3) rather than a re-implementation, so it follows the same filter syntax and uAssets scriptlets (including YouTube's) as uBlock Origin. They are bundled into `Resources/Adblock/ubo-engine.js` and run in JavaScriptCore.
 
-- **Network blocking:** every subresource request is checked on CEF's IO thread (`OnBeforeResourceLoad`) against uBlock's network engine (about 0.02 ms per request) and cancelled on a match.
-- **Cosmetic filtering and scriptlets:** the browser process pushes the engine bundle and a snapshot of the cosmetic and scriptlet rules to each (sandboxed) renderer over IPC. The renderer restores it in its own JavaScriptCore (interpreter-only, since sandboxed processes can't map JIT memory) and, when a page's JS context is created (before any page script runs), evaluates the page script: scriptlets, site-specific hiding CSS and a class/id surveyor for generic rules.
+- **Network blocking:** every subresource request is checked against uBlock's network engine (about 0.02 ms per request) and cancelled on a match, in a proxy in front of each page's loader factory, on a sequence of its own.
+- **Cosmetic filtering and scriptlets:** the browser process pushes the engine bundle and a snapshot of the cosmetic and scriptlet rules to each (sandboxed) renderer over a Mojo channel. The renderer restores it in its own JavaScriptCore (interpreter-only, since sandboxed processes can't map JIT memory) and, when a page's JS context is created (before any page script runs), evaluates the page script: scriptlets, site-specific hiding CSS and a class/id surveyor for generic rules.
 - **Lists:** EasyList, EasyPrivacy and the uAssets community lists are **downloaded at runtime** from their publishers (nothing is bundled) and refreshed every 4 days. They are compiled once per download into `compiled.dat`. The uAssets lists are marked trusted, as uBlock does.
 - **Per-site toggle:** the shield next to the URL pill shows the blocked count and toggles blocking per site or globally.
-- **Licenses:** Brick is GPLv3 (`LICENSE`) because it includes uBlock Origin's code. `Resources/Licenses/` (third-party notices and the GPLv3 text) is copied into `Brick.app/Contents/Resources/Licenses` along with CEF's `CREDITS.html`. This also means Brick is distributed outside the Mac App Store (Developer ID + notarization).
+- **Licenses:** Brick is GPLv3 (`LICENSE`) because it includes uBlock Origin's code. `Resources/Licenses/` (third-party notices and the GPLv3 text) is copied into `Brick.app/Contents/Resources/Licenses` along with Chromium's own credits, `CHROMIUM-CREDITS.html`. This also means Brick is distributed outside the Mac App Store (Developer ID + notarization).
 - Debug: run with `BRICK_ADBLOCK_DEBUG=1` to log blocked requests and per-frame page scripts to stderr.
 - **Procedural filters and redirects:** `:has-text()`, `:upward()` and similar run through uBlock's own procedural filterer in the page, and `$redirect` filters are answered with uBlock's stub resources (`Resources/Adblock/ubo-resources.json`).
 - **Query-parameter stripping:** `$removeparam` filters remove tracking parameters from requests before they are sent, using uBlock's own logic.
@@ -134,7 +148,7 @@ Brick runs **uBlock Origin's own filtering engines** (parser, network, cosmetic 
 
 ## Extensions
 
-Brick runs Chrome extensions. Pages are hosted in frameless Chrome-style windows laid over Brick's own window (the sidebar, find bar, toasts and Peek are drawn by Brick in a transparent window above them). The classic engine, which embeds pages as plain views, stays available in Settings > General > Engine (takes effect after a relaunch) but cannot load extensions.
+Brick runs Chrome extensions with Chrome's own extension system. Every page is a view in Brick's window (the revealed sidebar, find bar, toasts and Peek are drawn by Brick in a transparent window above it); Chrome's own browser windows stay hidden.
 
 - **Installing:** Extensions > Chrome Web Store opens the store in a tab, and Extensions > Manage Extensions… opens `chrome://extensions` (also in the command bar). Load unpacked extensions from there too.
 - **Using them:** as in Arc, up to three pinned extensions appear at the end of the address bar in the sidebar, next to an Extensions button (puzzle piece) that opens `chrome://extensions`. Pin or unpin an extension on its Details page there ("Pin to toolbar"). Clicking an extension opens its popup at the top right of the page. Chrome's own toolbar is never shown. Settings > General > Extensions turns the buttons off (for tabs opened afterwards).
@@ -150,13 +164,15 @@ Brick has no accounts, analytics, telemetry or crash reporting. Everything is st
 
 - `State.json` – spaces, tabs, pinned tabs, folders (plain JSON)
 - `History.json` – visited URLs, titles, visit counts (plain JSON)
-- `Chromium/` – cookies, cache, site storage, per profile
+- `Chromium/` – cookies, cache, site storage and extensions, per profile
+- `Chromium (earlier engine)/` – only after updating from a build before the switch to Brick's own Chromium: the
+  earlier engine's cookies and site data, set aside rather than deleted. Brick doesn't use it; delete it when you like.
 - `Adblock/`, `Captures/` – filter lists and screenshots
 
 Network traffic beyond the sites you visit: filter-list downloads from `easylist.to` and
 `ublockorigin.github.io` (when the saved lists are older than 4 days, checked at launch and every 6 hours; they see your IP and a `Brick` user agent), and
 your search queries go to the chosen search engine. Chromium's background services (component updates,
-domain reliability, pings, phishing-detection uploads, crash upload) are switched off.
+domain reliability, pings, phishing-detection uploads, crash upload, sync) are switched off.
 
 Controls: **New Private Window** (⌘⇧N) keeps nothing on disk. **History > Clear Browsing Data…** removes
 history, cookies, cache and certificate exceptions in every profile (it does not clear localStorage or
@@ -169,10 +185,9 @@ or support**. A browser is a security-sensitive program and Brick's security upd
 use it accordingly. It is not affiliated with or endorsed by Google, the Chromium project or The
 Browser Company (Arc); those names are used only to describe compatibility.
 
-Built on the [Chromium Embedded Framework](https://bitbucket.org/chromiumembedded/cef) (BSD) and
-Chromium. Ad blocking uses [uBlock Origin](https://github.com/gorhill/uBlock)'s engines (GPLv3). Full
-notices ship in the app under `Contents/Resources/Licenses` (`THIRD_PARTY_NOTICES.md`,
-`CEF-LICENSE.txt`, `CEF-CREDITS.html`, `GPLv3.txt`). The GPLv3 requires the complete source to be
+Built on [Chromium](https://www.chromium.org) (BSD), with Brick's changes in `chromium/`. Ad blocking uses
+[uBlock Origin](https://github.com/gorhill/uBlock)'s engines (GPLv3). Full notices ship in the app under
+`Contents/Resources/Licenses` (`THIRD_PARTY_NOTICES.md`, `CHROMIUM-CREDITS.html`, `GPLv3.txt`). The GPLv3 requires the complete source to be
 available to everyone you give a build to. While this repository is private, share builds only with
 people who have access to it; make it public before distributing Brick more widely.
 
@@ -180,7 +195,7 @@ Report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## Release
 
-`scripts/release.sh` builds a release app, re-signs it inside-out with the hardened runtime (entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg`. The disk image opens as an installer window (Brick, an arrow, the Applications shortcut): [dmgbuild](https://github.com/dmgbuild/dmgbuild) lays it out from `scripts/dmg-settings.py` over a background drawn by `scripts/make-dmg-background.swift`. The first release installs dmgbuild into `build/dmgbuild-venv` (needs Python 3 and network access once).
+`scripts/release.sh [chromium-out-dir]` builds a release app (`build/Brick.app`, from a release Chromium build: `is_debug=false`, `is_component_build=false`), re-signs it inside-out with the hardened runtime (Chromium's helpers, libraries and tools, then the framework and the app; entitlements in `Resources/Entitlements/`), notarizes and staples it, and writes `build/Brick.dmg` (`scripts/make-dmg.sh`). It refuses a build without Chromium's real credits (`generate_about_credits = true`). The disk image opens as an installer window (Brick, an arrow, the Applications shortcut): [dmgbuild](https://github.com/dmgbuild/dmgbuild) lays it out from `scripts/dmg-settings.py` over a background drawn by `scripts/make-dmg-background.swift`. The first release installs dmgbuild into `build/dmgbuild-venv` (needs Python 3 and network access once).
 
 One-time setup:
 
@@ -193,32 +208,21 @@ Then:
 BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_PROFILE=brick-notary scripts/release.sh
 ```
 
-`--dry-run` prints the signing and packaging commands without running them. `BRICK_SIGN_IDENTITY=-` signs ad hoc and skips notarization, which is enough to test the packaging.
-
-Brick on its own Chromium build (`chromium/`) is released the same way with `scripts/release-chromium.sh [chromium-out-dir]`, from a release Chromium build (`is_debug=false`, `is_component_build=false`). It writes `build/chromium/Brick.dmg` through the same `scripts/make-dmg.sh` as the CEF release, so both ship the same installer window. Without `BRICK_NOTARY_PROFILE` it signs but doesn't notarize; notarize the disk image afterwards with `xcrun notarytool submit build/chromium/Brick.dmg --keychain-profile brick-notary --wait` and `xcrun stapler staple build/chromium/Brick.dmg`.
+`--dry-run` builds the app, then prints the signing and packaging commands without running them. `BRICK_SIGN_IDENTITY=-` signs ad hoc and skips notarization, which is enough to test the packaging. Without `BRICK_NOTARY_PROFILE` it signs but doesn't notarize; notarize the disk image afterwards with `xcrun notarytool submit build/Brick.dmg --keychain-profile brick-notary --wait` and `xcrun stapler staple build/Brick.dmg` (in a terminal that can reach the keychain profile).
 
 ## Maintaining Brick
 
 Chromium ships security fixes roughly weekly and a new stable about every 4 weeks, so check at least monthly and promptly after a Chrome security release (https://chromereleases.googleblog.com).
 
-1. Check for a newer CEF (exit code 10 means an update exists):
+1. Check the current stable version at https://chromiumdash.appspot.com/releases?platform=Mac.
 
-   ```bash
-   scripts/check-cef-update.sh
-   ```
-
-2. Update CEF to the latest stable, or pin a version. CEF API changes can break `BrickEngine`; fix the build before releasing.
-
-   ```bash
-   scripts/fetch-cef.sh
-   ```
+2. Update Chromium: set the new version in `.gclient` (`src.git@<version>`), `gclient sync`, run `chromium/apply-brick.py` and fix any anchor it reports missing (Chromium moved that code), then build with `chromium/compile-brick.sh` and port Brick's files in `chromium/src` to whatever APIs changed. Update the version in `chromium/README.md` and in the patch script's docstring.
 
 3. Test:
    - Run `swift test`.
-   - Build with `scripts/bundle.sh`, then run `scripts/smoke.sh all chrome` and `scripts/smoke.sh all alloy`.
-   - Build with `scripts/bundle.sh release-smoke`, then run `scripts/smoke.sh all chrome` and `scripts/soak.sh` against the optimized, hardened build.
+   - Build with `scripts/bundle.sh`, then run `scripts/smoke.sh all` and `scripts/soak.sh`.
 
-   Also launch `build/Brick.app` once, load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
+   Then build the release (step 6) and launch that `build/Brick.app` once: load a few sites, and check ad blocking, a private window and the About panel. Quit it afterwards.
 4. Bump the user-facing version, `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. 0.1.1), when the release deserves one, and commit it. The build number is automatic: `scripts/bundle.sh` stamps the commit count as `CFBundleVersion`, plus the commit (`-dirty` with uncommitted changes) and build time, all shown in About.
 5. Record what changed: add entries under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) as changes land (Added / Changed / Fixed / Removed / Security, written for people using Brick). At release time, with everything else committed, stamp it and commit the changelog on its own; the build number is the commit count, so the stamp predicts it as the next commit:
 
@@ -247,6 +251,7 @@ Chromium ships security fixes roughly weekly and a new stable about every 4 week
 
 ## Known gaps / next steps
 
-- **Sandbox is on** (renderers, GPU and utility helpers initialise it via `CefScopedSandboxContext`), which is why renderers get adblock state over IPC instead of reading files.
-- **Classic engine:** keeps working for now, without extensions. `BRICK_CHROME_STYLE=0` / `=1` in the environment overrides the saved engine choice (used by `scripts/smoke.sh`).
+- **Sandbox is on** (Chrome's own sandbox for renderers, GPU and utility processes), which is why renderers get adblock state over Mojo instead of reading files.
+- **No release smoke build:** release builds have no smoke harness, so test the optimized, signed build by hand. Screen sharing is untested.
+- **Overlay window:** Brick still draws the find bar, toasts, Peek and the revealed sidebar in a transparent child window above the page, as it did when pages were separate windows. With pages now views in Brick's window, they could move into the window itself.
 - **Diagnosing trackpad gestures:** `defaults write dev.brick.Brick BrickGestureDebug -bool YES`, relaunch, then `log show --last 5m --predicate 'category == "gesture"'` shows each swipe Brick received and why it was used or ignored. `defaults delete dev.brick.Brick BrickGestureDebug` turns it off.

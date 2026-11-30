@@ -17,8 +17,7 @@ namespace brick {
 inline constexpr char kBrickHostedSwitch[] = "brick-hosted";
 
 // Runs Brick's page scripts in each web page's main world as its script
-// context is created, before the page's own scripts (what CEF Brick's renderer
-// helper does in OnContextCreated), and reports their calls to Brick's tab
+// context is created, before the page's own scripts, and reports their calls to Brick's tab
 // over brick::mojom::PageHost. One per frame; deletes itself with the frame.
 class PageObserver : public content::RenderFrameObserver {
  public:

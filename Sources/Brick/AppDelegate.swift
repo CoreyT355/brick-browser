@@ -122,8 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// CEF must close every browser before the message loop exits; main.swift
-    /// then calls CefShutdown and exits.
+    /// Chromium must close every page before the message loop exits; main.swift
+    /// then shuts the engine down and exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !terminating {
             terminating = true
@@ -174,10 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action("Check for Updates", "arrow.down.circle") { [self] in checkForUpdates(nil) },
             action("Developer Tools", "hammer", "⌘⌥I") { [self] in devTools(nil) },
         ]
-        if BKEngine.usesChromeStyle {
-            list.append(action("Manage Extensions", "puzzlepiece.extension") { [self] in manageExtensions(nil) })
-            list.append(action("Chrome Web Store", "bag") { [self] in openChromeWebStore(nil) })
-        }
+        list.append(action("Manage Extensions", "puzzlepiece.extension") { [self] in manageExtensions(nil) })
+        list.append(action("Chrome Web Store", "bag") { [self] in openChromeWebStore(nil) })
         for (i, space) in store.state.spaces.enumerated() {
             list.append(action("Switch to \(space.name)", "square.stack", i < 9 ? "⌃\(i + 1)" : nil) { [self] in
                 session?.selectSpace(at: i)
@@ -293,13 +291,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            commit: info?["BrickCommit"] as? String,
                                            buildDate: info?["BrickBuildDate"] as? String,
                                            channel: info?["BrickReleaseChannel"] as? String,
-                                           cefVersion: BKEngine.cefVersion())
+                                           engineVersion: BKEngine.engineVersion())
         let text = """
         \(versionLine)
 
         Brick is free software released under the GNU General Public License v3 (GPLv3). It is provided “as is”, without warranty of any kind, and security updates are best-effort.
 
-        Built on the Chromium Embedded Framework (CEF 158, BSD license) and Chromium. Ad blocking uses uBlock Origin's filtering engines (GPLv3).
+        Built on Chromium (BSD license, with Brick's changes). Ad blocking uses uBlock Origin's filtering engines (GPLv3).
 
         Brick is not affiliated with or endorsed by Google, the Chromium project or The Browser Company (Arc).
 
@@ -348,11 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func manageExtensions(_ sender: Any?) { session?.openTab("chrome://extensions") }
     @objc func openChromeWebStore(_ sender: Any?) { session?.openTab("https://chromewebstore.google.com/") }
 
-    /// The Extensions menu needs the Chrome-style engine.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(manageExtensions(_:)) || item.action == #selector(openChromeWebStore(_:)) {
-            return BKEngine.usesChromeStyle
-        }
         if item.action == #selector(separateSplit(_:)) {
             return session.flatMap { s in s.selectedRowID.flatMap { s.store.item($0)?.splitData } } != nil
         }
@@ -467,7 +461,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Manage Extensions…", #selector(manageExtensions(_:)), "", target: self),
             item("Chrome Web Store", #selector(openChromeWebStore(_:)), "", target: self),
         ]
-        if !BKEngine.usesChromeStyle { extensionItems.forEach { $0.toolTip = "Extensions need the Chrome-style engine" } }
         submenu("Extensions", extensionItems)
         submenu("Spaces", [
             item("Next Space", #selector(nextSpace), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option], target: self),

@@ -22,8 +22,8 @@ enum ItemLocation: Equatable {
     case today(UUID)
 }
 
-/// Owns the persisted sidebar state and the live CEF tabs behind it.
-/// Everything here runs on the main thread (CEF's UI thread on macOS).
+/// Owns the persisted sidebar state and the live tabs behind it.
+/// Everything here runs on the main thread (Chromium's UI thread on macOS).
 final class BrowserStore: NSObject, ObservableObject {
     @Published var state: BrickState { didSet { scheduleSave() } }
     @Published private(set) var live: [UUID: LiveTabState] = [:]
@@ -341,7 +341,7 @@ final class BrowserStore: NSObject, ObservableObject {
         }
     }
 
-    /// The CEF tab backing an item, created on demand (browser itself is lazy).
+    /// The engine tab backing an item, created on demand (its page is lazy).
     /// `shownIn` is the space it is about to be shown in (decides a favorite's profile).
     func tabFor(_ id: UUID, shownIn spaceID: UUID? = nil) -> BKTab? {
         let desired = desiredProfile(of: id, shownIn: spaceID)

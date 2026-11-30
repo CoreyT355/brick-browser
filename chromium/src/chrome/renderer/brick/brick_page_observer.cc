@@ -32,9 +32,6 @@ namespace brick {
 
 namespace {
 
-// The same scripts as CEF Brick's renderer helper
-// (Sources/BrickHelper/main.cc in Brick's repository).
-
 // Reports, once, the first real keystroke into a text field, text area or
 // editable element, so the memory saver never unloads a tab with a
 // half-written comment or form. Scripted (untrusted) input events don't count.
@@ -274,7 +271,7 @@ mojom::PageHost* PageObserver::host() {
 
 void PageObserver::DidCreateScriptContext(v8::Local<v8::Context> context,
                                           int32_t world_id) {
-  // The page's own world, web pages only (like the CEF helper).
+  // The page's own world, web pages only.
   if (world_id != content::ISOLATED_WORLD_ID_GLOBAL) {
     return;
   }

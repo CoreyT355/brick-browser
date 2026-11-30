@@ -48,18 +48,12 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(sidebarSide.rawValue, forKey: "settings.sidebarSide") }
     }
 
-    /// Chrome style: show Chrome's slim toolbar strip above pages, which carries extension buttons. Applies to tabs
-    /// opened after the change.
+    /// Show pinned extensions' buttons next to the address in the sidebar. Applies to tabs opened after the change.
     @Published var showExtensionsToolbar: Bool {
         didSet {
             defaults.set(showExtensionsToolbar, forKey: "settings.showExtensionsToolbar")
             BKEngine.showsExtensionsToolbar = showExtensionsToolbar
         }
-    }
-
-    /// The page engine, read once at launch (changing it takes effect after a relaunch).
-    @Published var engine: BrowserEngineChoice {
-        didSet { defaults.set(engine.rawValue, forKey: "settings.engine") }
     }
 
     private let defaults = UserDefaults.standard
@@ -76,7 +70,6 @@ final class BrickSettings: ObservableObject {
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
         let idle = defaults.object(forKey: "settings.unloadIdleAfterMinutes") as? Int ?? 60
         unloadIdleAfterMinutes = Self.unloadChoices.contains(idle) ? idle : 60
-        engine = defaults.string(forKey: "settings.engine").flatMap(BrowserEngineChoice.init(rawValue:)) ?? .chromeStyle
         showExtensionsToolbar = defaults.object(forKey: "settings.showExtensionsToolbar") as? Bool ?? true
         BKEngine.showsExtensionsToolbar = showExtensionsToolbar
     }

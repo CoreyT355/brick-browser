@@ -25,8 +25,7 @@ class URLLoaderFactoryBuilder;
 
 namespace brick {
 
-// Ad blocking with uBlock Origin's engines (BKAdblock), as in Brick's CEF
-// engine. Network requests of Brick's pages go through a loader factory proxy
+// Ad blocking with uBlock Origin's engines (BKAdblock). Network requests of Brick's pages go through a loader factory proxy
 // that blocks them, answers them with uBlock's stub resources, or strips
 // $removeparam parameters; cosmetic filtering, scriptlets and boosts run in
 // each renderer (chrome/renderer/brick), which gets the engine's state when it

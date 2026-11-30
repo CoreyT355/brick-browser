@@ -71,7 +71,6 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, BKTabD
 
     func windowWillClose(_ notification: Notification) {
         if !promoted {
-            tab.pageWindow?.orderOut(nil)  // Chrome style: no page window outlives its host
             tab.close()
         }
         onClose?(self)

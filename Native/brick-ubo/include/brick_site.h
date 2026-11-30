@@ -1,4 +1,4 @@
-// Shared by the browser process (BrickEngine) and renderers (BrickHelper).
+// Shared by the browser process (BrickEngine) and renderers (chrome/renderer/brick).
 #pragma once
 
 #include <cctype>
@@ -11,9 +11,8 @@ namespace brick {
 /// The compiled filter lists, saved by the browser process (length-prefixed blobs).
 constexpr const char *kCompiledFile = "compiled.dat";
 
-// Sandboxed renderers can't read files, so the browser process pushes the blocker state to them:
-// in CefBrowserHost::CreateBrowser's extra_info, and afterwards as this process message
-// (argument 0 is a dictionary with the same keys).
+// Sandboxed renderers can't read files, so the browser process pushes the blocker state to them
+// (a dictionary with these keys).
 constexpr const char *kAdblockMessage = "brick-adblock-state";
 constexpr const char *kKeyGeneration = "gen";        // int; bumped whenever the engine changes
 constexpr const char *kKeyBundle = "bundle";         // string; ubo-engine.js (renderers can't read the app bundle)

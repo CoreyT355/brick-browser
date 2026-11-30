@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// BrickEngine on Chromium itself (no CEF). Brick's Swift shell links "Chromium
+// BrickEngine on Chromium itself. Brick's Swift shell links "Chromium
 // Framework" and uses the classes declared in BrickEngine.h, which are
 // implemented here on top of Chrome's own profiles, tabs and browser windows:
 //
@@ -117,7 +117,6 @@ void ForgetPermission(NSString* key);
 void ForgetAllPermissions();
 }  // namespace brick
 
-NSNotificationName const BKTabPageWindowDidAttachNotification = @"BKTabPageWindowDidAttachNotification";
 NSNotificationName const BKDownloadDidUpdateNotification = @"BKDownloadDidUpdateNotification";
 
 @interface BKTab ()
@@ -141,7 +140,6 @@ NSNotificationName const BKDownloadDidUpdateNotification = @"BKDownloadDidUpdate
 namespace {
 
 NSString* g_cache_path = nil;
-BOOL g_uses_chrome_style = YES;
 BOOL g_shows_extensions_toolbar = NO;
 void (^g_chrome_window_url_handler)(NSString*, NSString*) = nil;
 
@@ -451,8 +449,8 @@ class ForeignBrowserObserver : public BrowserCollectionObserver {
 };
 
 // Chrome's settings for storing credentials, all kept off: Brick stores no
-// passwords, cards or addresses (people use a password manager's extension),
-// as Brick's CEF engine does. Set again on every launch, and switched straight
+// passwords, cards or addresses (people use a password manager's extension).
+// Set again on every launch, and switched straight
 // back off while Brick runs if Chrome's settings page or an extension turns one
 // on.
 const char* const kCredentialPreferences[] = {
@@ -510,7 +508,7 @@ void CredentialGuard::OnProfileWillBeDestroyed(Profile* profile) {
   CredentialGuards().erase(profile);  // deletes this
 }
 
-// DevTools opens in a window of its own, as in the CEF engine: docked, it
+// DevTools opens in a window of its own: docked, it
 // would sit in Chrome's hidden browser window. Set whenever DevTools opens
 // (Brick's menu or the page's Inspect), so docking it doesn't last.
 void UndockDevTools(Profile* profile) {
@@ -584,8 +582,8 @@ class PageHostImpl : public brick::mojom::PageHost {
   const content::GlobalRenderFrameHostId frame_;
 };
 
-// Downloads: Chrome saves them to ~/Downloads without asking (its default,
-// like the CEF engine). Brick's downloads list follows them through
+// Downloads: Chrome saves them to ~/Downloads without asking (its default).
+// Brick's downloads list follows them through
 // BKDownloadDidUpdateNotification; Chrome's own download bubble lives in the
 // hidden browser window.
 class DownloadWatcher : public content::DownloadManager::Observer,
@@ -815,12 +813,6 @@ bool HandleUnhandledKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
   return YES;
 }
 
-+ (BOOL)usesChromeStyle {
-  return g_uses_chrome_style;
-}
-+ (void)setUsesChromeStyle:(BOOL)value {
-  g_uses_chrome_style = value;
-}
 + (BOOL)showsExtensionsToolbar {
   return g_shows_extensions_toolbar;
 }
@@ -846,9 +838,19 @@ bool HandleUnhandledKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
   args.push_back("--no-startup-window");
   args.push_back("--no-first-run");
   args.push_back("--no-default-browser-check");
-  // Dev builds (scripts/bundle-chromium.sh sets BrickMockKeychain in
+  // Privacy: no Chromium background services (component
+  // updates, domain reliability, pings, phishing-detection uploads, crash
+  // upload, sync). Child processes inherit these.
+  for (const char* sw :
+       {"--disable-background-networking", "--disable-component-update",
+        "--disable-domain-reliability",
+        "--disable-client-side-phishing-detection", "--no-pings",
+        "--disable-breakpad", "--disable-sync"}) {
+    args.push_back(sw);
+  }
+  // Dev builds (scripts/bundle.sh sets BrickMockKeychain in
   // Info.plist) keep the cookie-encryption key in memory instead of the login
-  // keychain, as CEF Brick's dev builds do: every rebuild gets a new ad hoc
+  // keychain: every rebuild gets a new ad hoc
   // signature, so macOS would ask for "Chromium Safe Storage" access each
   // time. Release builds use the keychain. BRICK_REAL_KEYCHAIN=1 forces it.
   if ([NSBundle.mainBundle.infoDictionary[@"BrickMockKeychain"] boolValue] &&
@@ -909,8 +911,8 @@ bool HandleUnhandledKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
                  dispatch_get_main_queue(), completion);
 }
 
-+ (NSString*)cefVersion {
-  return [NSString stringWithFormat:@"Chromium %@ (Brick engine, no CEF)",
++ (NSString*)engineVersion {
+  return [NSString stringWithFormat:@"Chromium %@",
                                     ToNS(std::string(
                                         version_info::GetVersionNumber()))];
 }
@@ -991,7 +993,7 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
 
 // Deletes a named profile's folder, through Chrome so a loaded profile is
 // unloaded first. Refused (and logged) while a Brick tab still shows a page of
-// that profile, like the CEF engine does.
+// that profile.
 + (void)deleteProfileDataWithIdentifier:(NSString*)identifier {
   ProfileManager* manager = g_browser_process->profile_manager();
   if (!manager || !g_cache_path) {
@@ -1057,7 +1059,7 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
 }
 
 // Runs `block` with the profile as soon as it is loaded (straight away when it
-// already is). Like CEF's request contexts, which Brick's CEF engine waits for.
+// already is).
 - (void)bk_whenReady:(void (^)(Profile* profile))block {
   if (_profile || _failed) {
     if (block) {
@@ -1180,7 +1182,7 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
   return YES;
 }
 
-// Cookies, the HTTP cache and certificate exceptions, like the CEF engine
+// Cookies, the HTTP cache and certificate exceptions
 // (site storage goes when a profile's folder is deleted).
 - (void)clearAllDataWithCompletion:(void (^)(void))completion {
   void (^done)(void) = [completion ?: ^{} copy];
@@ -1222,10 +1224,6 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
 
 @synthesize delegate = _delegate;
 
-+ (BOOL)isPageWindow:(NSWindow*)window {
-  return NO;
-}
-
 - (instancetype)initWithURL:(NSString*)url
                     profile:(BKProfile*)profile
                    delegate:(id<BKTabDelegate>)delegate {
@@ -1261,15 +1259,6 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
 }
 - (NSString*)initialURL {
   return _initialURL;
-}
-- (NSWindow*)pageWindow {
-  return nil;
-}
-- (CGFloat)hiddenToolbarHeight {
-  return 0;
-}
-- (NSString*)chromeToolbarKind {
-  return @"none";
 }
 - (content::WebContents*)bk_contents {
   return _contents.get();
@@ -1468,7 +1457,7 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
   _agent->Send("Input.insertText", std::move(params));
 }
 
-// Page.captureScreenshot, as the CEF engine does: the visible viewport, a CSS
+// Page.captureScreenshot: the visible viewport, a CSS
 // rect of it, or the whole document.
 - (void)captureRegion:(CGRect)cssRect
              fullPage:(BOOL)fullPage

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Packages a built Brick.app into Brick's installer disk image (used by scripts/release.sh and
-# scripts/release-chromium.sh, so both engines ship the same window).
+# Packages a built Brick.app into Brick's installer disk image (used by scripts/release.sh).
 # Usage: scripts/make-dmg.sh <Brick.app> <out.dmg>
 #   BRICK_SIGN_IDENTITY   when set (and not "-"), the disk image is signed with it
 #   BRICK_NOTARY_PROFILE  when set too, the disk image is notarized and stapled

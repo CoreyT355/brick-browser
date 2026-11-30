@@ -60,8 +60,6 @@ final class PageOverlayWindow: NSWindow {
                      NSWindow.didChangeScreenNotification, NSWindow.didExposeNotification] {
             tokens.append(center.addObserver(forName: name, object: host, queue: nil, using: resync))
         }
-        tokens.append(center.addObserver(forName: .BKTabPageWindowDidAttach,
-                                         object: host, queue: nil) { [weak self] _ in self?.raiseAbovePages() })
         // A page window that becomes key or main is ordered to the front by Chromium: get back above it once that's done.
         let pageRaised: (Notification) -> Void = { [weak self] note in
             guard let self, let window = note.object as? NSWindow, window !== self, window.parent === self.host else { return }

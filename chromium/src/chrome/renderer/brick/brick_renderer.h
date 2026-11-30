@@ -20,8 +20,7 @@ namespace ubo {
 class Engine;
 }
 
-// This renderer's copy of what Brick's browser process sends it (CEF Brick's
-// RendererBlocker): sites where ad blocking is off, boosts, and uBlock
+// This renderer's copy of what Brick's browser process sends it: sites where ad blocking is off, boosts, and uBlock
 // Origin's engine for cosmetic filtering and scriptlets, run in
 // JavaScriptCore. Renderer main thread.
 class Renderer : public content::RenderThreadObserver, public mojom::Renderer {

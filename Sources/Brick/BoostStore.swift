@@ -60,11 +60,9 @@ final class BoostStore: ObservableObject {
     /// Enabled boosts as the JSON the renderers read.
     private func push() {
         var enabled = boosts.filter(\.enabled).map { ["site": $0.site, "css": $0.css, "js": $0.js] }
-        // Chrome style installs extensions: the store says "Add to Brick" (built in, not a user boost).
-        if BKEngine.usesChromeStyle {
-            enabled.append(["site": WebStoreBranding.site, "css": "", "js": WebStoreBranding.script])
-            enabled.append(["site": WebStoreBranding.calloutSite, "css": "", "js": WebStoreBranding.calloutScript])
-        }
+        // Brick installs extensions: the store says "Add to Brick" (built in, not a user boost).
+        enabled.append(["site": WebStoreBranding.site, "css": "", "js": WebStoreBranding.script])
+        enabled.append(["site": WebStoreBranding.calloutSite, "css": "", "js": WebStoreBranding.calloutScript])
         let data = (try? JSONSerialization.data(withJSONObject: enabled)) ?? Data("[]".utf8)
         BKBoosts.setBoostsJSON(String(decoding: data, as: UTF8.self))
     }

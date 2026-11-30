@@ -1,23 +1,22 @@
 #!/bin/bash
 # Memory use of a test copy of Brick as it opens six real sites one by one.
-# Usage: scripts/measure-memory.sh [chrome|alloy]
+# Usage: scripts/measure-memory.sh
 #        BRICK_MEMORY_DETAIL=1 (each process at the last step) or =steps (at every step)
-#        BRICK_APP=<path to Brick.app> scripts/measure-memory.sh     another build, e.g. Brick on our own Chromium
+#        BRICK_APP=<path to Brick.app> scripts/measure-memory.sh     another build
 # Runs the "memory" smoke scenario (throwaway profile under build/smoke/) and, after each site settles, sums the
 # physical footprint (what Activity Monitor's Memory column shows) of the test copy and every process it started
 # (found by parent pid, so a Brick you are running yourself isn't counted). Also prints how long the test copy took
 # to show its window, the CPU time all its processes used, and the app's size on disk.
 set -uo pipefail  # not -e: grep -c and vmmap fail harmlessly while processes come and go
 cd "$(dirname "$0")/.."
-ENGINE="${1:-chrome}"
 APP="${BRICK_APP:-$PWD/build/Brick.app}"
 PIDFILE="$(mktemp -t brick-memory)"
 started=$(python3 -c 'import time; print(time.time())')
-BRICK_APP="$APP" BRICK_SMOKE_PIDFILE="$PIDFILE" scripts/smoke.sh memory "$ENGINE" >/dev/null 2>&1 &
+BRICK_APP="$APP" BRICK_SMOKE_PIDFILE="$PIDFILE" scripts/smoke.sh memory >/dev/null 2>&1 &
 for _ in $(seq 1 50); do [ -s "$PIDFILE" ] && break; sleep 0.1; done
 MAIN="$(cat "$PIDFILE")"
 sleep 1
-LOG=$(ls -t build/smoke/memory-"$ENGINE"-*.log | head -1)
+LOG=$(ls -t build/smoke/memory-*.log | head -1)
 
 tree() {  # the process and its descendants
   echo "$1"

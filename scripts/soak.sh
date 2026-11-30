@@ -4,18 +4,17 @@
 # Brick processes. Fails when the run crashed, hung or failed (scripts/smoke.sh's checks), or when the last round uses
 # more than BRICK_SOAK_MAX_GROWTH percent (default 35) more memory, or more than 2 more processes, than round 2 (round 1
 # warms caches up). Each round closes everything it opened, so steady growth points at a leak.
-# Usage: scripts/soak.sh [chrome|alloy]
+# Usage: scripts/soak.sh
 set -uo pipefail  # not -e: grep and vmmap fail harmlessly while processes come and go
 cd "$(dirname "$0")/.."
-ENGINE="${1:-chrome}"
 ROUNDS="${BRICK_SOAK_ROUNDS:-10}"
 MAX_GROWTH="${BRICK_SOAK_MAX_GROWTH:-35}"
 OUT="$(mktemp -t brick-soak)"
 
-BRICK_SOAK_ROUNDS="$ROUNDS" BRICK_SMOKE_TIMEOUT=$((ROUNDS * 70 + 60)) scripts/smoke.sh soak "$ENGINE" >"$OUT" 2>&1 &
+BRICK_SOAK_ROUNDS="$ROUNDS" BRICK_SMOKE_TIMEOUT=$((ROUNDS * 70 + 60)) scripts/smoke.sh soak >"$OUT" 2>&1 &
 SMOKE=$!
 sleep 3
-LOG=$(ls -t build/smoke/soak-"$ENGINE"-*.log | head -1)
+LOG=$(ls -t build/smoke/soak-*.log | head -1)
 
 sample() {  # prints "<footprint MB> <processes>" for every process of build/Brick.app
   local total=0 count=0 f
@@ -60,6 +59,6 @@ else
   if [ "$growth" -gt "$MAX_GROWTH" ]; then echo "✗ memory grew more than ${MAX_GROWTH}% over the run (a leak?)"; failed=1; fi
   if [ "${PROCS[$seen]}" -gt $(( ${PROCS[2]} + 2 )) ]; then echo "✗ processes piled up (closed tabs' renderers not exiting?)"; failed=1; fi
 fi
-[ "$failed" = 0 ] && echo "✓ soak passed ($seen rounds, $ENGINE)"
+[ "$failed" = 0 ] && echo "✓ soak passed ($seen rounds)"
 rm -f "$OUT"
 exit "$failed"

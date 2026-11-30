@@ -1,5 +1,9 @@
 # HTML filtering feasibility
 
+> Written when Brick ran on CEF. Brick now runs on its own Chromium build, where a response-body filter would sit
+> in the loader factory proxy (`chromium/src/chrome/browser/brick/brick_adblock_mac.mm`); the findings about
+> running uBlock's HTML filtering engine still apply.
+
 ## Question
 
 uBlock Origin's HTML filters (`example.com##^script:has-text(adtracker)`) remove elements from a page's HTML

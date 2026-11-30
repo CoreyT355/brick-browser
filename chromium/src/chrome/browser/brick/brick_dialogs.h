@@ -21,8 +21,8 @@ class WebContents;
 namespace brick {
 
 // Hosted in Brick, a page's alert / confirm / prompt / "Leave page?" dialogs
-// and its permission requests are Brick's own sheets on Brick's window, the
-// ones Brick's CEF engine shows: Chrome would show its dialogs and bubbles in
+// and its permission requests are Brick's own sheets on Brick's window:
+// Chrome would show its dialogs and bubbles in
 // its hidden browser window, where nobody sees them.
 content::JavaScriptDialogManager* GetJavaScriptDialogManager();
 
@@ -32,7 +32,7 @@ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
 
 // Chrome's tab-attached dialogs (the sign-in box for HTTP authentication,
 // print preview, certificate and device choosers): placed over the tab's page
-// in Brick's window, where CEF Brick's Chrome-style page window shows them.
+// in Brick's window.
 // Null while the page isn't in a window: Chrome's own placement then.
 web_modal::WebContentsModalDialogHost* GetModalDialogHost(
     content::WebContents* web_contents);

@@ -3,8 +3,8 @@
 //
 // Used by the browser process (network matching, list compilation) and by each
 // renderer (cosmetic filtering and scriptlets). Calls are serialised by a mutex:
-// a JS context is single-threaded, and the browser process matches requests from
-// CEF's IO threads.
+// a JS context is single-threaded, and the browser process matches requests on
+// a sequence of its own.
 #pragma once
 
 #include <JavaScriptCore/JavaScriptCore.h>

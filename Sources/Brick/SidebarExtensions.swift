@@ -25,7 +25,7 @@ final class SidebarExtensions: ObservableObject {
 
     func start(session: WindowSession) {
         self.session = session
-        guard timer == nil, BKEngine.usesChromeStyle else { return }
+        guard timer == nil else { return }
         refresh()
         // Pins, installs and removals happen inside Chrome's UI, which tells Brick nothing: re-read the profile's
         // preferences when Chrome has rewritten them (it writes them a few seconds after a change).

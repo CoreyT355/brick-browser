@@ -1,6 +1,6 @@
 import Foundation
 
-/// Per-tab media activity, aggregated over the tab's frames (CEF has no tab-level "audible" callback).
+/// Per-tab media activity, aggregated over the tab's frames (the engine reports media per frame).
 /// Web Audio API sound is not detected: only HTML media elements report.
 struct MediaState: Equatable {
     private var frames: [String: (audible: Bool, video: Bool)] = [:]

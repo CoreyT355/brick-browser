@@ -2,7 +2,7 @@ import AppKit
 import BrickEngine
 
 struct DownloadRecord: Codable, Identifiable, Hashable {
-    /// CEF's id for the download; only unique within a launch.
+    /// Chromium's id for the download; only unique within a launch.
     var identifier: UInt32
     var url: String
     var fullPath: String
@@ -16,7 +16,7 @@ struct DownloadRecord: Codable, Identifiable, Hashable {
     var startTime: Date
     var isPrivate = false
 
-    /// Stable across launches: start time plus the CEF id.
+    /// Stable across launches: start time plus Chromium's id.
     var id: String { "\(Int(startTime.timeIntervalSince1970 * 1000))-\(identifier)" }
 }
 

@@ -228,28 +228,49 @@ final class MiscLogicTests: XCTestCase {
         XCTAssertEqual(m, MediaState())
     }
 
-    func testProfilesAndEngineChoice() {
+    func testProfilesAndChromiumDataFolder() {
         let space = UUID(), shown = UUID()
         XCTAssertEqual(profileID(for: .favorite, shownInSpaceProfile: shown), shown)
         XCTAssertEqual(profileID(for: .pinned(spaceProfile: space), shownInSpaceProfile: shown), space)
         XCTAssertNil(profileID(for: .today(spaceProfile: nil), shownInSpaceProfile: shown))
         XCTAssertFalse(needsReload(current: nil, desired: nil))
         XCTAssertTrue(needsReload(current: nil, desired: space))
-        XCTAssertTrue(resolvedUsesChromeStyle(setting: .classic, environment: ["BRICK_CHROME_STYLE": "1"]))
-        XCTAssertFalse(resolvedUsesChromeStyle(setting: .chromeStyle, environment: ["BRICK_CHROME_STYLE": "0"]))
-        XCTAssertTrue(resolvedUsesChromeStyle(setting: .chromeStyle, environment: ["BRICK_CHROME_STYLE": "yes"]))
-        XCTAssertEqual(chromeStyleMigrationSteps(rootListing: ["Default"], markerPresent: false), [])
+        // A missing or empty folder is the Chromium engine's; one with the marker is kept; a CEF-era one is set aside.
+        XCTAssertEqual(chromiumDataAction(listing: nil), .use)
+        XCTAssertEqual(chromiumDataAction(listing: []), .use)
+        XCTAssertEqual(chromiumDataAction(listing: [".DS_Store"]), .use)
+        XCTAssertEqual(chromiumDataAction(listing: ["Default", "Local State", chromiumEngineMarker]), .use)
+        XCTAssertEqual(chromiumDataAction(listing: ["Default", "Local State"]), .setAside)
+    }
+
+    func testChromiumDataFolderSetAside() throws {
+        let fm = FileManager.default
+        let support = fm.temporaryDirectory.appendingPathComponent("brick-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: support) }
+        let root = support.appendingPathComponent("Chromium", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Default"), withIntermediateDirectories: true)
+        try Data("cef".utf8).write(to: root.appendingPathComponent("Local State"))
+        // Taken name: the earlier data goes to the next free one, and nothing is deleted.
+        try fm.createDirectory(at: support.appendingPathComponent(cefDataSetAsideName), withIntermediateDirectories: true)
+        prepareChromiumDataDirectory(root: root)
+        let aside = support.appendingPathComponent("\(cefDataSetAsideName) 2")
+        XCTAssertEqual(try String(contentsOf: aside.appendingPathComponent("Local State"), encoding: .utf8), "cef")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), [chromiumEngineMarker])
+        // The next launch keeps what the Chromium engine wrote.
+        try Data("chromium".utf8).write(to: root.appendingPathComponent("Local State"))
+        prepareChromiumDataDirectory(root: root)
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("Local State"), encoding: .utf8), "chromium")
+        XCTAssertFalse(fm.fileExists(atPath: support.appendingPathComponent("\(cefDataSetAsideName) 3").path))
     }
 
     func testAboutLine() {
-        XCTAssertEqual(engineVersionLine(cefVersion: "158.0.3+g8c29be2+chromium-158.0.8127.18"), "CEF 158.0.3 · Chromium 158.0.8127.18")
-        XCTAssertEqual(engineVersionLine(cefVersion: ""), "CEF unknown")
-        XCTAssertEqual(engineVersionLine(cefVersion: "Chromium 143.0.7499.193 (Brick engine, no CEF)"), "Chromium 143.0.7499.193")
+        XCTAssertEqual(engineVersionLine(engineVersion: "Chromium 159.0.8154.34"), "Chromium 159.0.8154.34")
+        XCTAssertEqual(engineVersionLine(engineVersion: ""), "Chromium unknown")
         XCTAssertEqual(displayVersion("0.1.0", channel: " beta "), "0.1.0 beta")
         XCTAssertEqual(displayVersion("1.0", channel: ""), "1.0")
         let line = aboutVersionLine(appVersion: "0.1.0", build: "112", commit: "abc1234", buildDate: "2026-11-24T12:19:00Z",
-                                    channel: "beta", cefVersion: "158.0.3+chromium-158.0.8127.18", timeZone: TimeZone(identifier: "UTC")!)
-        XCTAssertEqual(line, "Brick 0.1.0 beta (112) · abc1234 · Nov 24, 2026 at 12:19 · CEF 158.0.3 · Chromium 158.0.8127.18")
+                                    channel: "beta", engineVersion: "Chromium 159.0.8154.34", timeZone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(line, "Brick 0.1.0 beta (112) · abc1234 · Nov 24, 2026 at 12:19 · Chromium 159.0.8154.34")
         XCTAssertNil(releasesURL(from: ["BrickReleasesURL": "http://insecure.example"]))
         XCTAssertNotNil(releasesURL(from: ["BrickReleasesURL": " https://github.com/x/y/releases "]))
     }

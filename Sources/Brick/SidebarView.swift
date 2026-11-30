@@ -193,8 +193,8 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                // Chrome style: the selected tab's pinned extensions and the Extensions button, as in Arc.
-                if BKEngine.usesChromeStyle && settings.showExtensionsToolbar && !store.isPrivate {
+                // The selected tab's pinned extensions and the Extensions button, as in Arc.
+                if settings.showExtensionsToolbar && !store.isPrivate {
                     SidebarExtensionButtons(model: extensions) { session.openTab("chrome://extensions") }
                         .padding(.trailing, 3)
                 } else {

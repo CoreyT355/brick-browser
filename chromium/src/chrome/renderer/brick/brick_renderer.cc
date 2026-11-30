@@ -27,7 +27,7 @@ void Renderer::Start() {
     return;
   }
   // Sandboxed renderers can't map JIT memory: JavaScriptCore runs as an
-  // interpreter (as in CEF Brick's renderer helper). Before it starts.
+  // interpreter. Before it starts.
   setenv("JSC_useJIT", "0", 1);
   g_renderer = new Renderer();
   content::RenderThread::Get()->AddObserver(g_renderer);

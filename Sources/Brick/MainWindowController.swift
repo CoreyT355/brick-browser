@@ -22,14 +22,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var shownTab: BKTab?  // the focused pane
     private var shownPanes: [BKTab] = []
     private let paneOverlay = PaneOverlayView(frame: .zero)
-    /// Chrome style: page windows cover the card, so everything drawn over the page lives in this transparent child
-    /// window instead. `cardMirror` has the card's geometry inside it (toasts, Peek, capture and the pane overlay).
+    /// Everything drawn over the page lives in this transparent child window (Chromium draws pages in layers of its
+    /// own, above Brick's views). `cardMirror` has the card's geometry inside it (toasts, Peek, capture and the pane
+    /// overlay).
     private var overlayWindow: PageOverlayWindow?
     private let cardMirror = NSView()
     private let paneRing = PaneFocusRingView()
-    private var usesOverlay: Bool { BKEngine.usesChromeStyle }
     /// Where views drawn over the page go.
-    private var pageHost: NSView { usesOverlay ? cardMirror : webCard }
+    private var pageHost: NSView { cardMirror }
     /// Divider positions while one is being dragged (committed to the store on release).
     private var dragFractions: [Double]?
     private var dragWatch: Timer?
@@ -126,10 +126,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         menuEndObserver?.cancel()
     }
 
-    /// Chrome style: creates the overlay window and moves the find bar, swipe indicator and pane overlay into it.
+    /// Creates the overlay window and moves the find bar, swipe indicator and pane overlay into it.
     @discardableResult
     private func ensureOverlay() -> PageOverlayWindow? {
-        guard usesOverlay, let window else { return nil }
+        guard let window else { return nil }
         if let existing = overlayWindow { return existing }
         let overlay = PageOverlayWindow(host: window)
         overlayWindow = overlay
@@ -150,7 +150,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func syncCardMirror() {
-        guard usesOverlay, cardMirror.frame != webCard.frame else { return }
+        guard cardMirror.frame != webCard.frame else { return }
         cardMirror.frame = webCard.frame
     }
 
@@ -392,7 +392,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if autoPiPTabs.remove(ObjectIdentifier(tab)) != nil { tab.evaluate(withUserGesture: Self.exitPiPScript) }
             if tab.view.superview !== webCard { webCard.addSubview(tab.view) }
         }
-        if !usesOverlay { webCard.addSubview(paneOverlay, positioned: .above, relativeTo: nil) }
         applyPaneLayout()
         for tab in tabs where tab !== newFocus { tab.activate() }
         newFocus?.activate()
@@ -429,7 +428,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             tab.view.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }
         paneOverlay.paneFrames = frames
-        if usesOverlay, let focused = shownPanes.firstIndex(where: { $0 === shownTab }), frames.indices.contains(focused) {
+        if let focused = shownPanes.firstIndex(where: { $0 === shownTab }), frames.indices.contains(focused) {
             paneRing.frame = frames[focused]
             paneRing.isHidden = false
         }
@@ -482,12 +481,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func focusPane(at event: NSEvent) {
         guard let eventWindow = event.window, let window, shownPanes.count > 1, let row = session.selectedRowID else { return }
-        // Chrome style: a click in a page lands in that tab's page window, not in the Brick window.
-        guard eventWindow === window || shownPanes.contains(where: { $0.pageWindow === eventWindow }) else { return }
-        let inWindow = eventWindow === window
-            ? event.locationInWindow
-            : window.convertPoint(fromScreen: eventWindow.convertPoint(toScreen: event.locationInWindow))
-        let point = webCard.convert(inWindow, from: nil)
+        guard eventWindow === window else { return }
+        let point = webCard.convert(event.locationInWindow, from: nil)
         guard let index = paneOverlay.paneFrames.firstIndex(where: { $0.contains(point) }),
               store.item(row)?.splitData?.focusedIndex != index else { return }
         session.focusPane(row, index: index)
@@ -586,7 +581,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         shownTab?.find(findModel.text, forward: forward, findNext: true)
     }
 
-    /// Chrome style: gives key back from the overlay window to the page.
+    /// Gives key back from the overlay window to the page.
     private func releaseOverlayKey() {
         guard let overlayWindow else { return }
         overlayWindow.releaseKey()
@@ -706,8 +701,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private static func gestureLog(_ line: String) { gestureLogger.notice("[gesture] \(line, privacy: .public)") }
 
     private func handleGesture(_ event: NSEvent) {
-        // Chrome style: the event may come from a page window (key while a page has focus) or from the overlay
-        // window that holds the revealed sidebar when it is collapsed. Both are child windows of this one.
+        // The event may come from the overlay window that holds the revealed sidebar when it is collapsed (a child
+        // window of this one).
         if Self.gestureDebug, event.type == .scrollWheel, window == nil || Self.screenLocation(of: event) == nil {
             Self.gestureLog("dropped early: window=\(window == nil ? 0 : 1) location=\(Self.screenLocation(of: event) == nil ? 0 : 1)")
         }
@@ -724,7 +719,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let source = event.window.map { w -> String in
                 if w === window { return "main" }
                 if w === overlayWindow { return "overlay" }
-                return BKTab.isPageWindow(w) ? "page(parent=\(w.parent === window ? "main" : (w.parent == nil ? "nil" : "other")))" : String(describing: type(of: w))
+                return String(describing: type(of: w))
             } ?? "nil"
             Self.gestureLog("src=\(source) owned=\(owner === window ? 1 : 0) x=\(Int(x)) edge=\(Int(sidebarEdge)) visible=\(sidebarVisible ? 1 : 0) reveal=\(root.revealProgress) phase=\(event.phase.rawValue) momentum=\(event.momentumPhase.rawValue) precise=\(event.hasPreciseScrollingDeltas ? 1 : 0) dx=\(event.scrollingDeltaX) dy=\(event.scrollingDeltaY) key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil")")
         }
@@ -957,8 +952,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if child.isVisible && child != window { return true }
         }
         // Check child windows
-        // Page windows and the page overlay are part of this window, not popups.
-        for child in (window.childWindows ?? []) where !(child is PageOverlayWindow) && !BKTab.isPageWindow(child) {
+        // The page overlay is part of this window, not a popup.
+        for child in (window.childWindows ?? []) where !(child is PageOverlayWindow) {
             if child.isVisible && child != window { return true }
         }
         // Check Popover windows
@@ -987,8 +982,8 @@ final class RootView: NSView {
     var sidebar: NSView?
     var webCard: NSView?
     var findBar: NSView?
-    /// Chrome style: the overlay window's root, which hosts the floating sidebar panel while it is revealed (page
-    /// windows would otherwise cover it).
+    /// The overlay window's root, which hosts the floating sidebar panel while it is revealed (the page would
+    /// otherwise cover it).
     var overlayRoot: NSView?
     /// The toggle that stays on screen while the sidebar is collapsed. While it is open, the
     /// sidebar's own toolbar row carries the same button, in line with back/forward/reload.
@@ -1319,8 +1314,8 @@ final class RootView: NSView {
         }
     }
 
-    /// Chrome style: the revealed floating panel (sidebar, its background and stand-in lights) lives in the overlay window
-    /// so it is drawn over the page windows; the docked sidebar lives in this view. No-op in Alloy style.
+    /// The revealed floating panel (sidebar, its background and stand-in lights) lives in the overlay window so it is
+    /// drawn over the page; the docked sidebar lives in this view.
     private func moveSidebarPanel(toOverlay: Bool) {
         guard let overlay = overlayRoot, let sidebar, let panel = panelBackground else { return }
         if toOverlay {
@@ -1488,15 +1483,8 @@ extension MainWindowController {
     var smokeRootSize: NSSize { root.bounds.size }
     var smokeCardFrame: NSRect? { root.webCard?.frame }
 
-    /// Whether the overlay window is above the tab's page window (Alloy has no page window: always true).
-    func smokeOverlayAbovePage() -> Bool {
-        guard usesOverlay, let overlay = overlayWindow, let page = shownTab?.pageWindow else { return true }
-        // The window server's order (NSApp.orderedWindows can lag behind Chromium's own reordering).
-        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-        let ordered = info.compactMap { $0[kCGWindowNumber as String] as? Int }  // front to back
-        guard let o = ordered.firstIndex(of: overlay.windowNumber), let p = ordered.firstIndex(of: page.windowNumber) else { return false }
-        return o < p
-    }
+    /// Whether the overlay window is in front of the Brick window's contents (it is a child window, always above).
+    func smokeOverlayAbovePage() -> Bool { overlayWindow?.parent === window }
 
     func smokeFocusPage() { shownTab?.focusPage() }
 
@@ -1509,7 +1497,6 @@ extension MainWindowController {
             guard let w = NSApp.window(withWindowNumber: n) else { return "none(\(n))" }
             if w === window { return "main" }
             if w === overlayWindow { return "overlay(ignores=\(w.ignoresMouseEvents ? 1 : 0))" }
-            if BKTab.isPageWindow(w) { return "page(movable=\(w.isMovable ? 1 : 0) titled=\(w.styleMask.contains(.titled) ? 1 : 0))" }
             return String(describing: type(of: w))
         }
         let content = window.contentView!.bounds
@@ -1584,13 +1571,12 @@ extension MainWindowController {
         root.layoutSubtreeIfNeeded()
     }
 
-    /// The floating panel is drawn over the page: in the overlay window, which is above the page window.
+    /// The floating panel is drawn over the page: in the overlay window, which is above the page.
     func smokeRevealPanelAbovePage() -> Bool {
-        guard usesOverlay else { return true }
         return root.sidebar?.window === overlayWindow && smokeOverlayAbovePage()
     }
 
-    /// Whether the overlay would take the mouse at the page centre / the find bar centre (Alloy: page 0, find bar 1 when visible).
+    /// Whether the overlay would take the mouse at the page centre / the find bar centre.
     func smokeOverlayAccepts(findBar: Bool) -> Bool {
         let point = findBar ? CGPoint(x: findHost.frame.midX, y: findHost.frame.midY)
                             : CGPoint(x: webCard.frame.midX, y: webCard.frame.midY)
@@ -1606,22 +1592,14 @@ extension MainWindowController {
     var smokePeekTitle: String { peek?.title ?? "" }
     var smokeOverlayWindow: NSWindow? { overlayWindow }
 
-    /// A left mouse-down in the middle of a pane's page window (Chrome style) or card region (Alloy), sent through the
-    /// normal event path so the pane-focus monitor sees it.
+    /// A left mouse-down in the middle of a pane's card region, sent through the normal event path so the pane-focus
+    /// monitor sees it.
     func smokeClick(pane index: Int) {
         guard shownPanes.indices.contains(index), let window else { return }
-        let target: NSWindow
-        let location: NSPoint
-        if let page = shownPanes[index].pageWindow {
-            target = page
-            location = NSPoint(x: page.contentView!.bounds.midX, y: page.contentView!.bounds.midY)
-        } else {
-            target = window
-            let frame = paneOverlay.paneFrames.indices.contains(index) ? paneOverlay.paneFrames[index] : webCard.bounds
-            location = webCard.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-        }
+        let frame = paneOverlay.paneFrames.indices.contains(index) ? paneOverlay.paneFrames[index] : webCard.bounds
+        let location = webCard.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
         guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
         NSApp.sendEvent(event)
     }

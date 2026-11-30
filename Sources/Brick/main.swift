@@ -5,36 +5,25 @@ import BrickEngine
 SidebarSnapshots.runIfRequested()  // --snapshot-sidebar=<dir>: render and exit
 #endif
 
-// 1. Load the Chromium Embedded Framework from Contents/Frameworks.
-guard BKEngine.loadFramework() else {
-    fatalError("Brick: could not load Chromium Embedded Framework. Run scripts/bundle.sh and launch build/Brick.app.")
+// 1. Set up Chromium's command line. Chromium Framework is weakly linked (see Package.swift): check it loaded.
+guard NSClassFromString("BKEngine") != nil, BKEngine.loadFramework() else {
+    fatalError("Brick: could not set up Chromium. Build Brick with scripts/bundle.sh.")
 }
 
-// 2. CEF requires our NSApplication subclass to be the shared application.
+// 2. Chrome's application class must be the shared application.
 let app = BKApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 
 // 3. Start Chromium, then hand the main thread to its message loop (which runs NSApp).
 AdblockService.configureDirectory()  // before start: renderers need the path
-let cachePath = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true).path
-// The page engine is fixed for the process: the saved Settings choice (Chrome style by default), or the
-// BRICK_CHROME_STYLE=1 / =0 override used by tests.
-#if BRICK_CHROMIUM_ENGINE
-// Brick's own Chromium build has one engine: hosted Chrome tabs, with extensions (the Settings choice is CEF's).
-BKEngine.usesChromeStyle = true
-#else
-BKEngine.usesChromeStyle = resolvedUsesChromeStyle(setting: BrickSettings.shared.engine,
-                                                   environment: ProcessInfo.processInfo.environment)
-#endif
-if BKEngine.usesChromeStyle { runChromeStyleMigrationIfNeeded(root: URL(fileURLWithPath: cachePath)) }
-guard BKEngine.start(withCachePath: cachePath) else {
-    // CefInitialize also fails when Brick is already running (the running copy was told, and comes forward):
-    // that is a normal second launch, not a crash.
+let cacheRoot = BrickConfig.supportDirectory.appendingPathComponent("Chromium", isDirectory: true)
+prepareChromiumDataDirectory(root: cacheRoot)  // an earlier engine's data is set aside: Brick starts fresh
+guard BKEngine.start(withCachePath: cacheRoot.path) else {
     exit(0)
 }
 BKEngine.runMessageLoop()
 
-// 4. All browsers are closed (see AppDelegate.applicationShouldTerminate).
+// 4. All pages are closed (see AppDelegate.applicationShouldTerminate).
 BKEngine.shutdown()
 exit(0)

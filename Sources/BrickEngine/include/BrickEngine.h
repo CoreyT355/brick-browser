@@ -1,4 +1,5 @@
-// BrickEngine: the Objective-C boundary between the Swift shell and CEF.
+// BrickEngine: the Objective-C boundary between the Swift shell and Brick's Chromium build. It is implemented inside
+// "Chromium Framework" (chromium/src/chrome/browser/brick/brick_engine_mac.mm).
 // This header must stay pure Objective-C so Swift can import it.
 #import <AppKit/AppKit.h>
 
@@ -6,7 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class BKTab;
 
-/// NSApplication subclass required by CEF (implements CefAppProtocol internally).
+/// Chrome's application class (CrApplication) underneath.
 /// Must be the shared application: call `BKApplication.shared` before anything else.
 @interface BKApplication : NSApplication
 @end
@@ -55,22 +56,14 @@ NS_ASSUME_NONNULL_BEGIN
                  trusted:(NSIndexSet *)trusted;
 @end
 
-/// Chrome style: posted (object: the host NSWindow) whenever a tab's page window is attached to or ordered in a
-/// host window, so overlay windows can put themselves back on top.
-FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
-
-
 @interface BKEngine : NSObject
-/// Loads "Chromium Embedded Framework.framework" from Contents/Frameworks. Call first.
+/// Sets up the process's command line for Chromium. Call first.
 + (BOOL)loadFramework;
-/// Initializes CEF. Call after BKApplication.shared exists.
+/// Prepares Chromium with its user data directory. Call after BKApplication.shared exists.
 + (BOOL)startWithCachePath:(NSString *)cachePath;
-/// Chrome-style page windows (extensions) instead of embedded Alloy views. Set before +startWithCachePath:; fixed for the process.
-@property (class, nonatomic) BOOL usesChromeStyle;
-/// Chrome style: show Chrome's slim toolbar strip above pages (it carries extension buttons and the Extensions menu).
-/// Applies to tabs created afterwards.
+/// Whether extension buttons are offered for tabs created afterwards.
 @property (class, nonatomic) BOOL showsExtensionsToolbar;
-/// Chrome style: called on the main thread when Chrome itself tries to open a page in a window of its own (an
+/// Called on the main thread when Chrome itself tries to open a page in a window of its own (an
 /// extension's chrome.tabs.create or chrome.windows.create, for example). Brick opens the URL as a tab instead and
 /// closes Chrome's window. profilePath is the opening profile's cache path (empty for the default profile).
 @property (class, nonatomic, copy, nullable) void (^chromeWindowURLHandler)(NSString *url, NSString *profilePath);
@@ -80,8 +73,8 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 + (void)shutdown;
 /// Closes every live browser, then calls completion on the main thread.
 + (void)closeAllTabsWithCompletion:(void (^)(void))completion;
-/// CEF's compile-time version string (CEF_VERSION), e.g. 158.0.3+g8c29be2+chromium-158.0.8127.18.
-+ (NSString *)cefVersion;
+/// The engine's version for display, e.g. "Chromium 159.0.8154.34".
++ (NSString *)engineVersion;
 /// Remembered permission choices ("Remember until I quit Brick"). Each dictionary has "key" (opaque storage key),
 /// "profilePath", "origin", "phrase" (e.g. "use your camera") and "allow" (NSNumber BOOL).
 + (NSArray<NSDictionary<NSString *, id> *> *)rememberedPermissions;
@@ -99,7 +92,7 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 @end
 
 /// An isolated browsing profile: its own cookies, storage, cache and remembered permissions.
-/// Backed by a CEF request context.
+/// Backed by a Chrome profile.
 @interface BKProfile : NSObject
 /// Today's behaviour: the global request context.
 + (BKProfile *)defaultProfile;
@@ -120,22 +113,22 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// <cache root>/Profile-<identifier> for a named one. Nil for ephemeral profiles.
 @property (nonatomic, readonly, nullable) NSString *dataDirectory;
 
-/// Chrome style: the current value of one of the profile's Chrome preferences (an NSNumber for booleans and numbers,
-/// an NSString for strings), or nil when the profile has no such preference (always nil in the Classic engine). Main
+/// The current value of one of the profile's Chrome preferences (an NSNumber for booleans and numbers,
+/// an NSString for strings), or nil when the profile has no such preference. Main
 /// thread. Used by the smoke tests to check, for example, that password saving stays off.
 - (nullable id)preferenceValueForName:(NSString *)name;
-/// Chrome style: sets one of the profile's Chrome preferences (NSNumber, booleans included, or NSString). NO when the
+/// Sets one of the profile's Chrome preferences (NSNumber, booleans included, or NSString). NO when the
 /// profile has no such preference or it can't be set. Brick switches its credential preferences straight back off.
 - (BOOL)setPreferenceValue:(id)value forName:(NSString *)name;
 
-/// Clears this profile's cookies, HTTP cache and certificate exceptions (CEF has no call for
-/// localStorage / IndexedDB; deleting a persistent profile's folder removes those). Completion runs on the main thread.
+/// Clears this profile's cookies, HTTP cache and certificate exceptions (not localStorage / IndexedDB; deleting a
+/// persistent profile's folder removes those). Completion runs on the main thread.
 - (void)clearAllDataWithCompletion:(void (^)(void))completion;
 
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
-/// One web page. The CEF browser is created lazily the first time the tab is
+/// One web page. Its page is created lazily the first time the tab is
 /// attached to a window, so restored/unloaded tabs cost nothing.
 @interface BKTab : NSObject
 - (instancetype)initWithURL:(NSString *)url profile:(BKProfile *)profile delegate:(nullable id<BKTabDelegate>)delegate NS_DESIGNATED_INITIALIZER;
@@ -149,25 +142,15 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 @property (nonatomic, weak, nullable) id<BKTabDelegate> delegate;
 @property (nonatomic, readonly) BOOL isLoaded;
 @property (nonatomic, readonly, copy) NSString *initialURL;
-/// Chrome style only: the frameless window that shows this tab's page (nil in Alloy style or before activation).
-@property (nonatomic, readonly, nullable) NSWindow *pageWindow;
-/// Chrome style: whether the window is some tab's page window.
-+ (BOOL)isPageWindow:(nullable NSWindow *)window;
-/// Chrome style: the height of Chrome's toolbar while it is shown above the page window's visible area (masked out),
-/// else 0. The page window is that much taller than the placeholder, growing upward.
-@property (nonatomic, readonly) CGFloat hiddenToolbarHeight;
-/// Chrome style: clicks an extension's button in the tab's Chrome toolbar (found by name, else by its position among
-/// the pinned extensions), which runs its action or opens its popup. The toolbar is collapsed the rest of the time;
-/// it is shown above the card, masked out, only until the popup closes. NO when the tab has no toolbar.
+/// Clicks an extension's button in Chrome's (hidden) toolbar for this tab (found by name, else by its position among
+/// the pinned extensions), which runs its action or opens its popup. NO when the extension isn't found.
 - (BOOL)pressToolbarExtensionNamed:(NSString *)name index:(NSInteger)index;
-/// Chrome style: "none", "normal" or "location", the Chrome toolbar this tab's page was created with.
-@property (nonatomic, readonly, copy) NSString *chromeToolbarKind;
 
-/// Gives the page keyboard focus. Chrome style: the page window becomes key while the Brick window stays main.
+/// Gives the page keyboard focus.
 - (void)focusPage;
 /// Creates the browser if needed (view must be in a window) and marks it visible.
 - (void)activate;
-/// Hides the browser and lets Chromium throttle it.
+/// Hides the page and lets Chromium throttle it.
 - (void)deactivate;
 
 - (void)loadURL:(NSString *)url;
@@ -196,7 +179,7 @@ FOUNDATION_EXPORT NSNotificationName const BKTabPageWindowDidAttachNotification;
 /// `findNext` NO starts a new search (typing); YES steps to the next/previous match.
 - (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext;
 - (void)stopFinding;
-/// Asynchronously destroys the browser; delegate gets -tabDidClose:.
+/// Asynchronously closes the page; delegate gets -tabDidClose:.
 - (void)close;
 @end
 

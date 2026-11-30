@@ -112,47 +112,21 @@ struct SettingsView: View {
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
                 .font(.caption).foregroundStyle(.secondary)
             Section("Engine") {
-                #if BRICK_CHROMIUM_ENGINE
-                LabeledContent("Engine", value: engineVersionLine(cefVersion: BKEngine.cefVersion()))
-                Text("Brick's own Chromium build. Supports extensions.").font(.caption).foregroundStyle(.secondary)
-                #else
-                Picker("Engine", selection: $settings.engine) {
-                    Text("Chrome style (supports extensions)").tag(BrowserEngineChoice.chromeStyle)
-                    Text("Classic (no extensions)").tag(BrowserEngineChoice.classic)
-                }
-                Text("Takes effect after Brick relaunches.").font(.caption).foregroundStyle(.secondary)
-                if (settings.engine == .chromeStyle) != BKEngine.usesChromeStyle {
-                    Button("Relaunch Now") { Self.relaunch() }
-                }
-                #endif
+                LabeledContent("Engine", value: engineVersionLine(engineVersion: BKEngine.engineVersion()))
             }
             Section("Extensions") {
-                if BKEngine.usesChromeStyle {
-                    Toggle("Show extension buttons in the address bar", isOn: $settings.showExtensionsToolbar)
-                    Text("Pinned extensions appear next to the address in the sidebar. Applies to tabs opened after you change it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Button("Manage Extensions…") { (NSApp.delegate as? AppDelegate)?.manageExtensions(nil) }
-                        Button("Chrome Web Store") { (NSApp.delegate as? AppDelegate)?.openChromeWebStore(nil) }
-                    }
-                    Text("Extensions are installed per profile and don't run in private windows.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("Extensions need the Chrome-style engine.")
-                        .font(.caption).foregroundStyle(.secondary)
+                Toggle("Show extension buttons in the address bar", isOn: $settings.showExtensionsToolbar)
+                Text("Pinned extensions appear next to the address in the sidebar. Applies to tabs opened after you change it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Manage Extensions…") { (NSApp.delegate as? AppDelegate)?.manageExtensions(nil) }
+                    Button("Chrome Web Store") { (NSApp.delegate as? AppDelegate)?.openChromeWebStore(nil) }
                 }
+                Text("Extensions are installed per profile and don't run in private windows.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-    }
-
-    /// Starts a fresh copy of the app and quits this one.
-    private static func relaunch() {
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-        }
     }
 
     static func label(forMinutes m: Int) -> String {

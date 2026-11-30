@@ -21,6 +21,14 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
   the blank part of the space name row (it still opens Edit Space on a double-click). The outer edges still resize.
 
 ### Changed
+- Brick now runs on its own build of Chromium (159) instead of the Chromium Embedded Framework. Pages, extensions
+  and Brick's own windows work as before, with about a third less CPU use.
+- **You'll need to sign in to sites again and reinstall extensions:** logins, cookies, site data and extensions
+  from earlier builds aren't carried over. Your sidebar, spaces, history, boosts and downloads list are kept. The
+  earlier data is set aside, not deleted, in `~/Library/Application Support/Brick/Chromium (earlier engine)`;
+  delete that folder once you no longer need it.
+- Popups a site opens with `window.open` (sign-in windows, for example) open as sidebar tabs; signing in still
+  works.
 - macOS explains why Brick asks for access to the Downloads folder, and declares location access the way newer
   macOS versions check it.
 - About 75 MB less memory: Chrome's hidden address bar no longer keeps its suggestion popup loaded in a page process
@@ -36,8 +44,9 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - The empty part of the sidebar's top row (between the sidebar button and back/forward/reload) didn't move the window.
 - Collapsing or showing the sidebar while Brick's window was covered or the display was asleep could leave the
   animation unfinished, so the sidebar didn't appear from the screen edge until the window was seen again.
-- A crash in the Classic engine when Chromium couldn't create a page (it now stays blank and loads the next time it
-  is shown).
+
+### Removed
+- The classic engine (Settings > General > Engine): there is only one engine now, and it supports extensions.
 
 ### Security
 - Brick no longer offers to save passwords, payment cards or addresses: Chrome's built-in password manager and

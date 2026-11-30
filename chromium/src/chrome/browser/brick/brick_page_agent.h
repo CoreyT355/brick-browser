@@ -21,8 +21,7 @@ class WebContents;
 
 namespace brick {
 
-// One Brick tab's DevTools protocol session with its page, as Brick's CEF
-// engine uses (CEF's ExecuteDevToolsMethod): page capture, script with a user
+// One Brick tab's DevTools protocol session with its page: page capture, script with a user
 // gesture, trusted text input. No protocol domain is enabled, so the page
 // can't tell it is attached.
 class PageAgent : public content::DevToolsAgentHostClient {

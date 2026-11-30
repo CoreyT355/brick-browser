@@ -112,7 +112,6 @@ edit("chrome/app/framework.exports",
      "# Brick: BrickEngine's classes and notifications (Brick's Swift app links the framework).\n"
      "_OBJC_CLASS_$_BK*\n"
      "_OBJC_METACLASS_$_BK*\n"
-     "_BKTabPageWindowDidAttachNotification\n"
      "_BKDownloadDidUpdateNotification\n",
      "_OBJC_CLASS_$_BK*")
 
@@ -254,7 +253,6 @@ edit("chrome/app/framework.order",
      "_ChromeMain\n\n"
      "# Brick's engine (chrome/browser/brick), used by Brick's Swift app.\n"
      "_BKDownloadDidUpdateNotification\n"
-     "_BKTabPageWindowDidAttachNotification\n"
      + "".join(f"_OBJC_CLASS_$_{c}\n_OBJC_METACLASS_$_{c}\n"
                for c in ["BKAdblock", "BKApplication", "BKBoosts", "BKDownloads",
                          "BKEngine", "BKProfile", "BKTab"]),
@@ -262,7 +260,7 @@ edit("chrome/app/framework.order",
 print("framework order done")
 
 # Brick's private spaces each get their own in-memory profile (an off-the-record
-# profile with a unique id, like CEF's in-memory request contexts). Chrome only
+# profile with a unique id). Chrome only
 # lets its main incognito profile have browser windows; Brick's tabs live in a
 # hidden browser window, so these profiles need one too.
 edit("chrome/browser/profiles/profile.cc",
@@ -286,7 +284,7 @@ edit("chrome/browser/BUILD.gn",
 print("page agent done")
 
 # Brick's page scripts run in the renderer (chrome/renderer/brick) and report to
-# Brick's tab over brick.mojom.PageHost, like CEF Brick's renderer helper.
+# Brick's tab over brick.mojom.PageHost.
 for rel in ["chrome/common/brick/brick_page.mojom",
             "chrome/renderer/brick/brick_page_observer.h",
             "chrome/renderer/brick/brick_page_observer.cc",
@@ -354,8 +352,8 @@ edit("chrome/browser/chrome_content_browser_client.cc",
      'AppendSwitch(\\"brick-hosted\\")' if False else 'command_line->AppendSwitch("brick-hosted")')
 print("page scripts done")
 
-# Page dialogs and permission prompts are Brick's own sheets (brick_dialogs_mac.mm),
-# like the CEF engine's: Chrome would show them in its hidden browser window.
+# Page dialogs and permission prompts are Brick's own sheets (brick_dialogs_mac.mm):
+# Chrome would show them in its hidden browser window.
 for rel in ["chrome/browser/brick/brick_dialogs.h", "chrome/browser/brick/brick_dialogs_mac.mm"]:
     shutil.copyfile(os.path.join(HERE, "src", rel), os.path.join(SRC, rel))
     print(f"copied:  {rel}")
@@ -412,8 +410,7 @@ edit("chrome/browser/chrome_content_browser_client.cc",
      "brick::AddNavigationThrottles(registry)")
 print("peek done")
 
-# Ad blocking and boosts (uBlock Origin's engines in JavaScriptCore), ported from
-# Brick's CEF engine: a loader factory proxy in the browser, page scripts in the
+# Ad blocking and boosts (uBlock Origin's engines in JavaScriptCore): a loader factory proxy in the browser, page scripts in the
 # renderer. uBlock's wrapper headers come from Brick's repository.
 UBO = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     sys.argv[2] if len(sys.argv) > 2 else
@@ -525,7 +522,7 @@ print("devtools window done")
 
 # Chrome's automatic picture-in-picture: Chrome pops a playing video out into its own window when its tab is switched
 # away from (Brick tells Chrome's hidden tab strip which tab is active), and that page then keeps drawing in the
-# background. CEF Brick has none of this; Brick's Little Window is its own.
+# background. Brick's Little Window is its own.
 edit("chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc",
      "void AutoPictureInPictureTabHelper::MaybeEnterAutoPictureInPicture() {\n",
      "void AutoPictureInPictureTabHelper::MaybeEnterAutoPictureInPicture() {\n"

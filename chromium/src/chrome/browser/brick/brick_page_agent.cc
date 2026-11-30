@@ -84,7 +84,7 @@ void PageAgent::AgentHostClosed(content::DevToolsAgentHost* agent_host) {
 }
 
 bool PageAgent::IsTrusted() {
-  return true;  // Brick itself, like CEF's own DevTools calls.
+  return true;  // Brick itself
 }
 
 bool PageAgent::AllowUnsafeOperations() {

@@ -29,7 +29,7 @@ registration file. macOS installs that file only in Google Chrome's folder:
 /Library/Google/Chrome/NativeMessagingHosts/com.apple.passwordmanager.json
 ```
 
-Brick runs on Chromium (CEF), not on Google Chrome. Chromium looks in `/Library/Application Support/Chromium/NativeMessagingHosts`
+Brick runs on its own Chromium build, not on Google Chrome. Chromium looks in `/Library/Application Support/Chromium/NativeMessagingHosts`
 and in the browser's own data folder, `<Brick's data>/Chromium/NativeMessagingHosts`. So the most likely failure is that
 the extension installs but can't reach the helper. Steps 6 and 7 test exactly that.
 

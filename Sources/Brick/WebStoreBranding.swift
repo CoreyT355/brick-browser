@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Chrome Web Store page as Brick shows it, as Arc does: its buttons say "Add to Brick" / "Remove from Brick",
-/// and the "Switch to Chrome to install extensions" banner is hidden (installing works in Brick's Chrome style).
+/// and the "Switch to Chrome to install extensions" banner is hidden (installing works in Brick).
 /// Pushed with the boosts, so it runs in the store's pages; not listed among the user's boosts.
 enum WebStoreBranding {
     static let site = "chromewebstore.google.com"

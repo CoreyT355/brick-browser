@@ -68,8 +68,7 @@ NSString* SiteOf(NSString* origin) {
 
 #pragma mark - JavaScript dialogs
 
-// Native sheet for alert / confirm / prompt / beforeunload, like the CEF
-// engine's BKShowDialog.
+// Native sheet for alert / confirm / prompt / beforeunload.
 class DialogManager : public content::JavaScriptDialogManager {
  public:
   void RunJavaScriptDialog(content::WebContents* web_contents,
@@ -187,14 +186,14 @@ class DialogManager : public content::JavaScriptDialogManager {
 #pragma mark - Permissions
 
 // Remembered answers: "profile path|origin|phrase" -> allow. Kept until Brick
-// quits, like the CEF engine's.
+// quits.
 NSMutableDictionary<NSString*, NSNumber*>* PermissionMemory() {
   static NSMutableDictionary<NSString*, NSNumber*>* memory =
       [NSMutableDictionary dictionary];
   return memory;
 }
 
-// What the site wants, in the CEF engine's words.
+// What the site wants, in words for Brick's sheet ("use your camera").
 NSString* Phrase(const permissions::PermissionRequest& request) {
   using permissions::RequestType;
   switch (request.request_type()) {
@@ -332,7 +331,7 @@ class PermissionPrompt : public permissions::PermissionPrompt {
  private:
   // Allow lasts this visit (Chrome's "Allow this time") where Chrome supports
   // it; Block isn't stored in Chrome's settings, so the site asks again next
-  // time, as in the CEF engine. "Remember until I quit Brick" is Brick's own
+  // time. "Remember until I quit Brick" is Brick's own
   // memory above.
   void Decide(bool allow) {
     if (!delegate_) {

@@ -11,7 +11,7 @@ enum SmokeScenario {
         guard let name = env["BRICK_SMOKE"], !name.isEmpty else { return }
         guard let dir = env["BRICK_SUPPORT_DIR"], !dir.isEmpty else {
             log("refused: BRICK_SUPPORT_DIR not set")
-            DispatchQueue.main.async { exit(0) }  // never touch real data, and don't wait for CEF
+            DispatchQueue.main.async { exit(0) }  // never touch real data, and don't wait for Chromium
             return
         }
         MainActor.assumeIsolated {
@@ -66,7 +66,7 @@ enum SmokeScenario {
             return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
         }) {
             guard let tab else { log("no tab"); finish(); return }
-            log("engine=\(BKEngine.usesChromeStyle ? "chrome" : "alloy")")
+            log("engine=\(BKEngine.engineVersion())")
             // Give the first frame a moment to settle before measuring.
             after(1.0) {
                 logAligned(tab)
@@ -125,12 +125,7 @@ enum SmokeScenario {
                             after(0.7) {
                                 let open = NSApp.windows.contains { $0 is NSPanel && $0.isVisible && $0.parent === target.window }
                                 log("command bar open=\(open ? 1 : 0)")
-                                // Windows CEF created for itself: CEF windows that are not one of Brick's tab page windows.
-                                let pageWindows = target.store.live.keys.compactMap { target.store.tabFor($0)?.pageWindow }
-                                let chrome = NSApp.windows.filter {
-                                    String(describing: type(of: $0)).contains("CefNSWindow") && !pageWindows.contains($0)
-                                }.count
-                                log("chrome windows=\(chrome)")
+                                log("chrome windows=\(strayChromeWindows())")
                                 log("done")
                                 finish()
                             }
@@ -178,7 +173,7 @@ enum SmokeScenario {
         }
     }
 
-    /// "Manage Extensions…" opens chrome://extensions (Chrome style), and the toolbar setting decides the strip above pages.
+    /// "Manage Extensions…" opens chrome://extensions, and a tab opened with the extension buttons off still loads.
     @MainActor private static func extensions(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
         let settings = BrickSettings.shared
@@ -186,41 +181,31 @@ enum SmokeScenario {
         settings.showExtensionsToolbar = true
         func secondTab() {
             settings.showExtensionsToolbar = false
-            openAndWait(target, "https://example.org/") { _, tab in
-                log("toolbar=\(tab.chromeToolbarKind)")
+            openAndWait(target, "https://example.org/") { _, _ in
                 settings.showExtensionsToolbar = original
                 log("done")
                 finish()
             }
         }
-        if BKEngine.usesChromeStyle {
-            delegate.manageExtensions(nil)
-            var waited = 0.0
-            var found: (UUID, BKTab)?
-            poll(every: 0.1, until: {
-                waited += 0.1
-                guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
-                found = (id, t)
-                let live = target.store.live[id]
-                return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
-            }) {
-                guard let (id, tab) = found else { log("no tab"); finish(); return }
-                after(1.5) {
-                    tab.evaluate(withUserGesture: "document.title = 'em' + (!!document.querySelector('extensions-manager'))")
-                    after(0.8) {
-                        let url = target.store.live[id]?.url ?? ""
-                        let manager = target.store.live[id]?.title == "emtrue"
-                        log("extensions page=\(url.hasPrefix("chrome://extensions") && manager ? 1 : 0) url=\(url) title=\(target.store.live[id]?.title ?? "nil")")
-                        log("toolbar=\(tab.chromeToolbarKind)")
-                        secondTab()
-                    }
+        delegate.manageExtensions(nil)
+        var waited = 0.0
+        var found: (UUID, BKTab)?
+        poll(every: 0.1, until: {
+            waited += 0.1
+            guard let id = target.session.selectedItemID, let t = target.store.tabFor(id) else { return false }
+            found = (id, t)
+            let live = target.store.live[id]
+            return waited >= 15 || (t.isLoaded && live?.isLoading == false && live?.url != nil)
+        }) {
+            guard let (id, tab) = found else { log("no tab"); finish(); return }
+            after(1.5) {
+                tab.evaluate(withUserGesture: "document.title = 'em' + (!!document.querySelector('extensions-manager'))")
+                after(0.8) {
+                    let url = target.store.live[id]?.url ?? ""
+                    let manager = target.store.live[id]?.title == "emtrue"
+                    log("extensions page=\(url.hasPrefix("chrome://extensions") && manager ? 1 : 0) url=\(url) title=\(target.store.live[id]?.title ?? "nil")")
+                    secondTab()
                 }
-            }
-        } else {
-            log("extensions page=0")  // the menu item is disabled without the Chrome-style engine
-            openAndWait(target, "https://example.com/") { _, tab in
-                log("toolbar=\(tab.chromeToolbarKind)")
-                secondTab()
             }
         }
     }
@@ -231,12 +216,13 @@ enum SmokeScenario {
     /// Tests/SmokeExtension loaded and pinned (scripts/smoke.sh extension-popup does both).
     @MainActor private static func extensionPopup(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
-        guard BKEngine.usesChromeStyle else { log("popup=skipped (classic engine)"); log("done"); finish(); return }
         // Another tab first: every Brick tab is a Chrome window of its own, and the extension must see this one.
         openAndWait(target, "https://example.org/") { _, _ in
         openAndWait(target, "https://example.com/") { id, tab in
-            func popups() -> [NSWindow] { (tab.pageWindow?.childWindows ?? []).filter(\.isVisible) }
-            func toolbarShown() -> Int { tab.hiddenToolbarHeight > 0 ? 1 : 0 }
+            // Chrome opens an extension's popup as a child window of Brick's window, next to its button.
+            func popups() -> [NSWindow] {
+                (target.window.childWindows ?? []).filter { $0.isVisible && !($0 is PageOverlayWindow) }
+            }
             // BRICK_SMOKE_FRONT=1 (smoke.sh brings the test copy to the front first): click as a person would, in
             // the active app, where Chrome closes a popup when its browser window becomes active again.
             let front = ProcessInfo.processInfo.environment["BRICK_SMOKE_FRONT"] == "1"
@@ -256,7 +242,7 @@ enum SmokeScenario {
                     log("extension saw \(target.store.live[id]?.title ?? "nothing")")
                     popups().forEach { $0.close() }
                     after(1.5) {
-                        log("after close toolbar shown=\(toolbarShown())")
+                        log("after close popups=\(popups().count)")
                         _ = tab.pressToolbarExtensionNamed("Brick Smoke Popup", index: 0)
                         var again = 0.0
                         poll(every: 0.05, until: { again += 0.05; return !popups().isEmpty || again >= 10 }) {
@@ -265,9 +251,8 @@ enum SmokeScenario {
                         after(1.5) {
                         _ = tab.pressToolbarExtensionNamed("No Such Extension", index: 7)
                         after(0.3) {
-                            let during = toolbarShown()
                             after(2.5) {
-                                log("missing button toolbar shown=\(during) then=\(toolbarShown()) popups=\(popups().count)")
+                                log("missing button popups=\(popups().count)")
                                 log("done")
                                 finish()
                             }
@@ -412,12 +397,11 @@ enum SmokeScenario {
         }
     }
 
-    /// Visible Chrome windows that are not the page window of one of `keep`.
-    @MainActor private static func strayPageWindows(keeping keep: [BKTab]) -> Int {
-        guard BKEngine.usesChromeStyle else { return 0 }
-        let kept = keep.compactMap(\.pageWindow)
-        return NSApp.windows.filter {
-            String(describing: type(of: $0)).contains("CefNSWindow") && $0.isVisible && !kept.contains($0)
+    /// Visible top-level windows of Chrome's own (its browser windows stay hidden; Brick shows every page itself).
+    @MainActor private static func strayChromeWindows() -> Int {
+        NSApp.windows.filter {
+            $0.isVisible && $0.parent == nil && String(describing: type(of: $0)).contains("NativeWidget")
+                && !$0.title.contains("DevTools")
         }.count
     }
 
@@ -440,7 +424,7 @@ enum SmokeScenario {
                         target.session.separateSplit(row)
                         after(1.5) {
                             let remaining = controller.smokePanes
-                            log("split panes=\(remaining.count) aligned=\(remaining.allSatisfy { isAligned($0) } ? 1 : 0) stray page windows=\(strayPageWindows(keeping: remaining))")
+                            log("split panes=\(remaining.count) aligned=\(remaining.allSatisfy { isAligned($0) } ? 1 : 0) stray page windows=\(strayChromeWindows())")
                             // The sidebar's two-tab split: select one tab, pick the other, Open in Split View;
                             // then Separate Split.
                             target.session.select(first)
@@ -472,7 +456,7 @@ enum SmokeScenario {
             target.session.navigateSelected(to: "https://example.org/")
             after(3.0) {
                 log("before url=\(target.store.live[id]?.url ?? "-") canGoBack=\(target.store.live[id]?.canGoBack == true ? 1 : 0)")
-                // Chrome style: Brick's overlay window sits above the page; if Chromium counts it as covering the
+                // Brick's overlay window sits above the page; if Chromium counts it as covering the
                 // page, requestAnimationFrame stalls and these never reach Brick (reports=0).
                 // Fingers moving right: wheel deltaX negative, which the page reports as positive (back).
                 tab.evaluate(withUserGesture: """
@@ -556,7 +540,7 @@ enum SmokeScenario {
                                         after(1.5) {
                                             for id in [a, b, c, d] { store.close(id) }
                                             after(2.0) {
-                                                let windows = NSApp.windows.filter { $0.isVisible && !BKTab.isPageWindow($0) }.count
+                                                let windows = NSApp.windows.filter(\.isVisible).count
                                                 log("soak round \(n) open tabs=\(store.live.count) windows=\(windows)")
                                                 after(10.0) { round(n + 1) }  // idle while soak.sh samples
                                             }
@@ -630,7 +614,6 @@ enum SmokeScenario {
         var ok = true
         func measure(_ label: String, _ tab: BKTab, then: @escaping @MainActor () -> Void) {
             let card = tab.view.bounds.size
-            let page = tab.pageWindow?.frame.size ?? .zero
             tab.evaluate(withUserGesture: "document.title = ['vp', innerWidth, innerHeight, document.documentElement.clientWidth, "
                          + "document.documentElement.scrollWidth, devicePixelRatio, visualViewport ? visualViewport.width : 0, "
                          + "outerWidth, screen.width].join(' ')")
@@ -651,8 +634,8 @@ enum SmokeScenario {
                 after(0.5) {
                     log("viewport \(label) overflow: \(id.flatMap { target.store.live[$0]?.title } ?? "")")
                 }
-                log("viewport \(label): card=\(Int(card.width))x\(Int(card.height)) pageWindow=\(Int(page.width))x\(Int(page.height)) "
-                    + "toolbar=\(Int(tab.hiddenToolbarHeight)) page=\(title.dropFirst(3))")
+                log("viewport \(label): card=\(Int(card.width))x\(Int(card.height)) "
+                    + "page=\(title.dropFirst(3))")
                 if parts.count >= 2, abs(parts[0] - card.width) > 2 || abs(parts[1] - card.height) > 2 {
                     ok = false; log("viewport \(label): innerWidth x innerHeight differs from the card")
                 }
@@ -913,11 +896,7 @@ enum SmokeScenario {
             controller.smokeShowPeek("https://example.com/", from: source)
             after(4.0) {
                 guard let peekTab = controller.smokePeekTab else { log("no peek"); finish(); return }
-                var parent = "main"
-                if let page = peekTab.pageWindow {
-                    parent = page.parent === controller.smokeOverlayWindow ? "overlay" : (page.parent === target.window ? "main" : "other")
-                }
-                log("peek page parent=\(parent) aligned=\(isAligned(peekTab) ? 1 : 0)")
+                log("peek aligned=\(isAligned(peekTab) ? 1 : 0)")
                 peekTab.evaluate(withUserGesture: "document.title = 'h' + history.length")
                 after(0.7) {
                     let before = controller.smokePeekTitle
@@ -940,7 +919,7 @@ enum SmokeScenario {
         }
     }
 
-    /// Esc closes Peek even after a click in the peek's page (its page window is key then, in Chrome style).
+    /// Esc closes Peek even after the peek's page has focus.
     @MainActor private static func peekEsc(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
             log("no main window"); finish(); return
@@ -951,13 +930,11 @@ enum SmokeScenario {
                 guard let peekTab = controller.smokePeekTab else { log("no peek"); finish(); return }
                 peekTab.focusPage()
                 after(0.5) {
-                    // Esc as the page window (Chrome style) or the Brick window (Alloy) would receive it once focused;
-                    // sent to that window directly so the check doesn't depend on Brick being the active app.
-                    let receiver = peekTab.pageWindow ?? target.window
-                    let pageKey = BKEngine.usesChromeStyle ? (peekTab.pageWindow != nil ? 1 : 0) : 1
-                    press("\u{1b}", keyCode: 53, to: receiver)
+                    // Esc as the Brick window would receive it once the page is focused; sent to that window directly
+                    // so the check doesn't depend on Brick being the active app.
+                    press("\u{1b}", keyCode: 53, to: target.window)
                     after(0.8) {
-                        log("peek page window=\(pageKey) closed by esc=\(controller.smokePeekTab == nil ? 1 : 0)")
+                        log("peek closed by esc=\(controller.smokePeekTab == nil ? 1 : 0)")
                         log("done")
                         finish()
                     }
@@ -981,7 +958,7 @@ enum SmokeScenario {
                 guard let id = target.session.selectedItemID, let moved = target.store.existingTab(for: id) else {
                     log("moved: no tab"); finish(); return
                 }
-                log("moved aligned=\(isAligned(moved) ? 1 : 0) reloaded=\(moved === tab ? 0 : 1) stray page windows=\(strayPageWindows(keeping: controller.smokePanes))")
+                log("moved aligned=\(isAligned(moved) ? 1 : 0) reloaded=\(moved === tab ? 0 : 1) stray page windows=\(strayChromeWindows())")
                 window.window?.close()
                 log("done")
                 finish()
@@ -1003,15 +980,14 @@ enum SmokeScenario {
 
     // MARK: Helpers
 
-    /// Chrome style: the page window sits on the placeholder within 1 pt. Alloy has no page window: always 1.
+    /// The page's view fills the tab's view.
     @MainActor private static func logAligned(_ tab: BKTab) {
         log("page aligned=\(isAligned(tab) ? 1 : 0)")
     }
 
     /// What the engine shows or does outside the page itself: a page dialog and a permission request as Brick's
     /// sheets on its window, page capture, a download (into the test copy's folder) and DevTools in a window of its
-    /// own. Written for Brick on its own Chromium build; CEF Brick saves downloads to ~/Downloads, so don't run it
-    /// there.
+    /// own.
     /// UI tour: puts Brick's main views on screen one after another and logs "[smoke] shot <name>" when each is
     /// ready, then holds it 3 s, so a script outside (screencapture) can photograph every state of each engine.
     @MainActor private static func uiTour(_ delegate: AppDelegate) {
@@ -1074,7 +1050,7 @@ enum SmokeScenario {
                 log("auth window \(type(of: w)) visible=\(w.isVisible ? 1 : 0) onscreen=\(w.occlusionState.contains(.visible) ? 1 : 0) parent=\(parent) size=\(Int(w.frame.width))x\(Int(w.frame.height))")
             }
             // Chrome's dialog is a small views window (NativeWidgetMacNSWindow) inside Brick's window, and every
-            // window it hangs from is shown. CEF's page windows and Brick's own page-sized helper don't count.
+            // window it hangs from is shown. Brick's own page-sized helper doesn't count.
             func chainVisible(_ w: NSWindow) -> Bool {
                 var p: NSWindow? = w
                 while let c = p { if !c.isVisible { return false }; p = c.parent }
@@ -1107,8 +1083,8 @@ enum SmokeScenario {
         }
     }
 
-    /// Background tabs: a tab you switched away from reports itself hidden and stops drawing (no animation frames),
-    /// as in CEF Brick. Logs "[smoke] background visibility=<state> frames=<n in 1 s>"; hidden and 0 pass.
+    /// Background tabs: a tab you switched away from reports itself hidden and stops drawing (no animation frames).
+    /// Logs "[smoke] background visibility=<state> frames=<n in 1 s>"; hidden and 0 pass.
     @MainActor private static func backgroundTabs(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
         let url = ProcessInfo.processInfo.environment["BRICK_SMOKE_URL"] ?? "https://example.com/"
@@ -1214,19 +1190,9 @@ enum SmokeScenario {
         }
     }
 
+    /// The page's view sits inside the tab's view, filling it, in a window.
     @MainActor private static func isAligned(_ tab: BKTab) -> Bool {
-        guard BKEngine.usesChromeStyle else { return true }
-        // Brick on its own Chromium build (no CEF): the page's view sits inside the tab's view, filling it.
-        if tab.pageWindow == nil, BKEngine.cefVersion().contains("no CEF") {
-            return tab.view.window != nil
-                && tab.view.subviews.contains { !$0.isHidden && $0.frame.equalTo(tab.view.bounds) }
-        }
-        guard let page = tab.pageWindow, let host = tab.view.window else { return false }
-        var expected = host.convertToScreen(tab.view.convert(tab.view.bounds, to: nil))
-        expected.size.height += tab.hiddenToolbarHeight  // Chrome's toolbar sits above the card, masked out
-        let actual = page.frame
-        return abs(actual.minX - expected.minX) <= 1 && abs(actual.minY - expected.minY) <= 1
-            && abs(actual.width - expected.width) <= 1 && abs(actual.height - expected.height) <= 1
+        tab.view.window != nil && tab.view.subviews.contains { !$0.isHidden && $0.frame.equalTo(tab.view.bounds) }
     }
 
     static func log(_ line: String) {

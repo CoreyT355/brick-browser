@@ -2,8 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// BKAdblock and BKBoosts on Chromium itself: a port of Brick's CEF engine
-// (Sources/BrickEngine/BKEngine.mm), with uBlock Origin's engines
+// BKAdblock and BKBoosts on Chromium itself, with uBlock Origin's engines
 // (chrome/common/brick/brick_ubo.h) run in JavaScriptCore.
 
 #import "chrome/browser/brick/BrickEngine.h"
@@ -378,7 +377,7 @@ std::string LoadEngineBundle() {
 }
 
 // compiled.dat: each compiled list as a little-endian uint32 length followed
-// by its bytes (the CEF engine's format: the same file works with both).
+// by its bytes.
 NSData* PackLists(const std::vector<std::string>& lists) {
   NSMutableData* out = [NSMutableData data];
   for (const std::string& list : lists) {
