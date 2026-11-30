@@ -11,6 +11,22 @@ Brick is in **beta** until 1.0: expect rough edges, and keep another browser aro
 
 Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page, open it and drag Brick to Applications. Brick needs a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later; Intel Macs aren't supported. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
 
+## Differences from Chrome
+
+Brick runs on Chromium, the open-source part of Chrome, so most sites work as they do in Chrome. What's missing:
+
+- **DRM video:** Netflix, Disney+, Spotify's web player and other services that need Widevine won't play. Use Safari
+  or Chrome for those.
+- **Google account features:** no signing in to the browser, no sync and no built-in translation. Signing in to
+  Google's websites (Gmail, YouTube) works as usual.
+- **Passwords:** Brick doesn't save passwords, payment cards or addresses; use a password manager's extension (see
+  Browser behavior).
+- **Safe Browsing, standard level only:** Brick warns about known phishing, malware and unwanted-software sites
+  (see Privacy), but has no Enhanced protection, and downloads aren't checked against Google's malware lists.
+- **Updates:** Brick doesn't update itself. Brick > Check for Updates… opens the Releases page. Chromium security
+  fixes reach Brick only with a new Brick release, so Brick can lag behind Chrome (see [SECURITY.md](SECURITY.md)).
+- **Crash reports:** none are sent, to anyone. If Brick crashes, an issue with the steps helps.
+
 ## Architecture
 
 Brick is built in layers, much like Arc: a Swift shell, a narrow engine API, and Chromium underneath.
@@ -75,7 +91,7 @@ To bump uBlock Origin: `scripts/fetch-ubo.sh <release-tag>`, then rebuild. To se
 swift test
 ```
 
-Brick's logic and model without windows or Chromium (a few seconds; `Tests/BrickEngineStubs` stands in for the engine classes, which live inside Chromium's framework): gestures, layout, URL and search handling, history, importers, the sidebar store's tree operations, and `Tests/BrickTests/Fixtures/saved`. Those are State.json, History.json, Boosts.json, Downloads.json and Air Traffic rules as published builds write them. Every build must still read them, or people lose their sidebar, history or boosts on update. Never regenerate them to make a test pass: when a saved format changes, add a new fixture and keep the old ones passing.
+Brick's logic and model, without windows and without running Chromium (a few seconds; `Tests/BrickEngineStubs` stands in for the engine classes, which live inside Chromium's framework). Building the tests still links against Chromium Framework, so it needs your Chromium build: `BRICK_CHROMIUM_FRAMEWORKS` names its `Chromium.app/Contents/Frameworks` folder when it isn't in the default place. The tests cover gestures, layout, URL and search handling, history, importers, the sidebar store's tree operations, and `Tests/BrickTests/Fixtures/saved`. Those are State.json, History.json, Boosts.json, Downloads.json and Air Traffic rules as published builds write them. Every build must still read them, or people lose their sidebar, history or boosts on update. Never regenerate them to make a test pass: when a saved format changes, add a new fixture and keep the old ones passing.
 
 ### Smoke tests
 
