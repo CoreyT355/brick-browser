@@ -563,6 +563,38 @@ edit("chrome/browser/ui/web_modal/browser_window_modal_dialog_delegate.cc",
      "Brick: over the tab's page in Brick's window")
 print("tab dialogs done")
 
+# Safe Browsing keeps its lists up to date even though Brick runs with --disable-background-networking (which keeps
+# Chrome's other background requests off). The lists need google_api_key in args.gn; without it this changes nothing.
+edit("chrome/browser/safe_browsing/db/chrome_sb_protocol_config_provider.cc",
+     "  base::CommandLine* cmdline = base::CommandLine::ForCurrentProcess();\n"
+     "  return ::safe_browsing::GetSBProtocolConfig(\n"
+     "      GetProtocolConfigClientName(),\n"
+     "      cmdline->HasSwitch(::switches::kDisableBackgroundNetworking));\n",
+     "  // Brick: Safe Browsing updates even with --disable-background-networking.\n"
+     "  return ::safe_browsing::GetSBProtocolConfig(GetProtocolConfigClientName(),\n"
+     "                                              /*disable_auto_update=*/false);\n",
+     "Brick: Safe Browsing updates even with --disable-background-networking")
+# Only the lists a public Safe Browsing API key may download: Chromium fetches every list in one request, and the
+# Chrome-only ones (binary malware, extension malware, billing, download allowlist) make Google refuse all of it (404).
+edit("components/safe_browsing/core/browser/db/sb_local_database_manager.cc",
+     "      ListInfo(kSyncOnDesktopBuilds, \"UrlMalBin\", GetUrlMalBinId(),\n"
+     "               SB_THREAT_TYPE_URL_BINARY_MALWARE),\n"
+     "      ListInfo(kSyncOnDesktopBuilds, \"ChromeExtMalware\",\n"
+     "               GetChromeExtMalwareId(), SB_THREAT_TYPE_EXTENSION),\n"
+     "      ListInfo(kSyncAlways, \"UrlBilling\", GetUrlBillingId(),\n"
+     "               SB_THREAT_TYPE_BILLING),\n"
+     "      ListInfo(kSyncOnDesktopBuilds, \"UrlCsdDownloadAllowlist\",\n",
+     "      // Brick: Chrome-only lists, which a public API key can't download.\n"
+     "      ListInfo(kSyncOnChromeDesktopBuilds, \"UrlMalBin\", GetUrlMalBinId(),\n"
+     "               SB_THREAT_TYPE_URL_BINARY_MALWARE),\n"
+     "      ListInfo(kSyncOnChromeDesktopBuilds, \"ChromeExtMalware\",\n"
+     "               GetChromeExtMalwareId(), SB_THREAT_TYPE_EXTENSION),\n"
+     "      ListInfo(kSyncOnChromeDesktopBuilds || kSyncOnIos, \"UrlBilling\",\n"
+     "               GetUrlBillingId(), SB_THREAT_TYPE_BILLING),\n"
+     "      ListInfo(kSyncOnChromeDesktopBuilds, \"UrlCsdDownloadAllowlist\",\n",
+     "Brick: Chrome-only lists, which a public API key can't download")
+print("safe browsing done")
+
 if MISSING:
     sys.exit(f"{len(MISSING)} anchors missing")
 

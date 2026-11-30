@@ -38,7 +38,12 @@ proprietary_codecs = true
 ffmpeg_branding = "Chrome"
 dcheck_always_on = false
 generate_about_credits = true
+google_api_key = "<your key>"
 ```
+
+`google_api_key` turns on Safe Browsing: create a key in a Google Cloud project with the Safe Browsing API enabled
+(free, non-commercial use) and restrict the key to that API. Keep it out of this repository; without it Brick builds and
+runs, just without Safe Browsing warnings.
 
 Then apply Brick's changes and build Chromium:
 
@@ -83,6 +88,10 @@ scripts/smoke.sh all
 Keep the screen unlocked and awake while smoke tests or measurements run: macOS stops drawing windows on a locked screen, so pages get no frames and `swipe` fails.
 
 Single scenarios: `basic`, `focus`, `overlays`, `split`, `peek`, `peek-esc`, `little`, `extensions`, `extension-popup`, `eyedropper`, `collapsed`, `swipe`, `space-swipe`, `memory-saver`, `credentials`, `viewport`, `drag-areas`, `cookies-set` / `cookies-check`, `engine-features`, `auth-dialog`, `background-tabs`, e.g. `scripts/smoke.sh space-swipe`. A scenario passes when it prints `[smoke] done` and leaves no crash behind: smoke.sh also fails a run when a page process died (`[brick-crash]` in the log), when macOS wrote a crash report for the test copy or one of its helpers, or when Brick didn't quit within 15 s. `extension-popup` loads the test extension in `Tests/SmokeExtension` (pinned beforehand) and clicks its button the way the sidebar does: its popup must open. `eyedropper` opens the page EyeDropper API (colour pickers use it) and cancels the system colour sampler a moment later. `engine-features` checks a page dialog and a permission request as Brick's sheets, page capture, a download and DevTools in a window of its own; `auth-dialog` an HTTP sign-in dialog; `background-tabs` that a tab you switched away from stops drawing. `crash-check` crashes a page on purpose, so it must fail; it checks the crash detection itself and isn't part of `all`.
+
+`safe-browsing` (not part of `all`; needs `google_api_key`) waits for the Safe Browsing lists, which Chromium first
+downloads 1–5 minutes after launch, then checks that Google's test phishing and malware pages get the warning page:
+`BRICK_SMOKE_TIMEOUT=420 scripts/smoke.sh safe-browsing`.
 
 Release builds have no smoke harness, so test the optimized, signed build by hand (launch it, load a few sites, check ad blocking, a private window and the About panel).
 
@@ -171,8 +180,11 @@ Brick has no accounts, analytics, telemetry or crash reporting. Everything is st
 
 Network traffic beyond the sites you visit: filter-list downloads from `easylist.to` and
 `ublockorigin.github.io` (when the saved lists are older than 4 days, checked at launch and every 6 hours; they see your IP and a `Brick` user agent), and
-your search queries go to the chosen search engine. Chromium's background services (component updates,
-domain reliability, pings, phishing-detection uploads, crash upload, sync) are switched off.
+your search queries go to the chosen search engine. [Google Safe Browsing](https://safebrowsing.google.com) warns
+about phishing and malware sites: Brick downloads Google's lists of unsafe-site hash prefixes, and only when a page
+matches one does it ask Google for the full hashes (Google sees your IP and that short prefix, not the address).
+Chromium's other background services (component updates, domain reliability, pings, phishing-detection uploads,
+crash upload, sync, autofill form lookups) are switched off.
 
 Controls: **New Private Window** (⌘⇧N) keeps nothing on disk. **History > Clear Browsing Data…** removes
 history, cookies, cache and certificate exceptions in every profile (it does not clear localStorage or

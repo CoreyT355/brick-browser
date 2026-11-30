@@ -43,6 +43,7 @@ enum SmokeScenario {
             case "idle-site": idleSite(delegate)
             case "auth-dialog": authDialog(delegate)
             case "ui-tour": uiTour(delegate)
+            case "safe-browsing": safeBrowsing(delegate)
             default:
                 log("unknown scenario \(name)")
                 finish()
@@ -1186,6 +1187,56 @@ enum SmokeScenario {
                 log("devtools windows=\(opened.count) separate=\(opened.contains { $0 !== window && $0.title.contains("DevTools") } ? 1 : 0)")
                 opened.forEach { $0.performClose(nil) }
                 after(1) { log("done"); finish() }
+            }
+        }
+    }
+
+    /// Safe Browsing downloads its lists (Chromium waits 1-5 minutes before the first download), then Google's phishing and malware test pages get Chromium's warning page
+    /// while an ordinary page doesn't. Needs a build with google_api_key set.
+    @MainActor private static func safeBrowsing(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let lists = BrickConfig.supportDirectory.appendingPathComponent("Chromium/Safe Browsing")
+        func storeFiles() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: lists.path)) ?? []).filter { $0.hasSuffix(".store") }
+        }
+        let limit = Double(ProcessInfo.processInfo.environment["BRICK_SB_WAIT"] ?? "") ?? 330
+        if ProcessInfo.processInfo.environment["BRICK_SB_STATUS"] == "1" {
+            // Chromium's own status page every 20 s, for diagnosing a list that never arrives.
+            openAndWait(target, "chrome://safe-browsing/") { id, tab in
+                var rounds = 0
+                @MainActor func dump() {
+                    tab.evaluate(withUserGesture: "document.title = (document.getElementById('database-info-list').textContent || 'empty').replace(/\\s+/g, ' ').slice(0, 300)")
+                    after(2) {
+                        log("status t=\(rounds * 20) \(target.store.live[id]?.title ?? "-")")
+                        rounds += 1
+                        if Double(rounds * 20) >= limit { log("done"); finish(); return }
+                        after(18) { tab.loadURL("chrome://safe-browsing/"); after(3) { dump() } }
+                    }
+                }
+                dump()
+            }
+            return
+        }
+        var waited = 0.0
+        poll(every: 1, until: { waited += 1; return waited >= limit || storeFiles().count >= 2 }) {
+            let bytes = storeFiles().reduce(0) { sum, name in
+                sum + ((try? FileManager.default.attributesOfItem(atPath: lists.appendingPathComponent(name).path)[.size]
+                        as? Int) ?? 0)
+            }
+            log("lists files=\(storeFiles().count) bytes=\(bytes) after=\(Int(waited))s")
+            openAndWait(target, "https://example.com/") { id, _ in
+                log("control title=\(target.store.live[id]?.title ?? "-")")
+                check("phishing", "https://testsafebrowsing.appspot.com/s/phishing.html") {
+                    check("malware", "https://testsafebrowsing.appspot.com/s/malware.html") { log("done"); finish() }
+                }
+            }
+        }
+        func check(_ name: String, _ url: String, then: @escaping @MainActor () -> Void) {
+            openAndWait(target, url) { id, _ in
+                after(2) {
+                    log("\(name) title=\(target.store.live[id]?.title ?? "-")")
+                    then()
+                }
             }
         }
     }

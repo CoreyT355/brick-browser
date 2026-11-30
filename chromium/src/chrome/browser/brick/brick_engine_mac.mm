@@ -840,7 +840,8 @@ bool HandleUnhandledKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
   args.push_back("--no-default-browser-check");
   // Privacy: no Chromium background services (component
   // updates, domain reliability, pings, phishing-detection uploads, crash
-  // upload, sync). Child processes inherit these.
+  // upload, sync). Child processes inherit these. Safe Browsing still updates
+  // its lists (apply-brick.py) when the build has an API key.
   for (const char* sw :
        {"--disable-background-networking", "--disable-component-update",
         "--disable-domain-reliability",
@@ -857,12 +858,16 @@ bool HandleUnhandledKeyboardEvent(const input::NativeWebKeyboardEvent& event) {
       !getenv("BRICK_REAL_KEYCHAIN")) {
     args.push_back("--use-mock-keychain");
   }
+  // Autofill doesn't ask Google's servers about the forms on a page (it would
+  // once the build has an API key).
+  std::string disabled_features = "AutofillServerCommunication";
   // Smoke tests: load an unpacked test extension (Chromium only honours
   // --load-extension with this feature switched off).
   if (const char* extension = getenv("BRICK_TEST_EXTENSION")) {
     args.push_back(std::string("--load-extension=") + extension);
-    args.push_back("--disable-features=DisableLoadExtensionCommandLineSwitch");
+    disabled_features += ",DisableLoadExtensionCommandLineSwitch";
   }
+  args.push_back("--disable-features=" + disabled_features);
   std::vector<const char*> argv;
   for (const auto& arg : args) {
     argv.push_back(arg.c_str());
