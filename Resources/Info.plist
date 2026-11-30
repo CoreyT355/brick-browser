@@ -2,53 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
-	<key>CFBundleExecutable</key>
-	<string>Brick</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon</string>
-	<key>CFBundleIdentifier</key>
-	<string>dev.brick.Brick</string>
-	<key>CFBundleInfoDictionaryVersion</key>
-	<string>6.0</string>
-	<key>CFBundleName</key>
-	<string>Brick</string>
-	<key>CFBundleDisplayName</key>
-	<string>Brick</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
-	<key>CFBundleVersion</key>
-	<string>1</string>
-	<!-- Shown after the version ("0.1.0 beta") in About Brick and release titles. Empty or removed at 1.0. -->
 	<key>BrickReleaseChannel</key>
 	<string>beta</string>
 	<key>BrickReleasesURL</key>
 	<string>https://github.com/CoreyT355/brick-browser/releases</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 Corey Tess. Free software under the GNU GPLv3.</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
-	<key>NSPrincipalClass</key>
-	<string>BKApplication</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSSupportsAutomaticGraphicsSwitching</key>
-	<true/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>Web site URL</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>http</string>
-				<string>https</string>
-			</array>
-		</dict>
-	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Brick</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -63,27 +24,63 @@
 			</array>
 		</dict>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Websites you visit can ask to use your camera.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Websites you visit can ask to use your microphone.</string>
-	<!-- macOS kills an app that touches these without a description. Chromium reaches Bluetooth during sign-in
-	     (passkeys and security keys, e.g. Google accounts) and for Web Bluetooth. -->
+	<key>CFBundleExecutable</key>
+	<string>Brick</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.brick.Brick</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Brick</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web site URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Websites you visit can ask to use Bluetooth devices, such as a security key or a phone for passkey sign-in.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Websites you visit can ask to use Bluetooth devices, such as a security key or a phone for passkey sign-in.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you visit can ask to use your camera.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Brick saves the files you download to your Downloads folder.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Corey Tess. Free software under the GNU GPLv3.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Websites you visit can ask for your location.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Websites you visit can ask for your location.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you visit can ask for your location.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites you visit can ask to use your microphone.</string>
+	<key>NSPrincipalClass</key>
+	<string>BKApplication</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
 	<key>NSWebBrowserPublicKeyCredentialUsageDescription</key>
 	<string>Websites you visit can ask to sign you in with a passkey.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Websites you visit can ask for your location.</string>
-	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Brick saves the files you download to your Downloads folder.</string>
-	<key>NSCameraUseContinuityCameraDeviceType</key>
-	<true/>
 </dict>
 </plist>
