@@ -195,6 +195,8 @@ BRICK_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" BRICK_NOTARY_
 
 `--dry-run` prints the signing and packaging commands without running them. `BRICK_SIGN_IDENTITY=-` signs ad hoc and skips notarization, which is enough to test the packaging.
 
+Brick on its own Chromium build (`chromium/`) is released the same way with `scripts/release-chromium.sh [chromium-out-dir]`, from a release Chromium build (`is_debug=false`, `is_component_build=false`). It writes `build/chromium/Brick.dmg` through the same `scripts/make-dmg.sh` as the CEF release, so both ship the same installer window. Without `BRICK_NOTARY_PROFILE` it signs but doesn't notarize; notarize the disk image afterwards with `xcrun notarytool submit build/chromium/Brick.dmg --keychain-profile brick-notary --wait` and `xcrun stapler staple build/chromium/Brick.dmg`.
+
 ## Maintaining Brick
 
 Chromium ships security fixes roughly weekly and a new stable about every 4 weeks, so check at least monthly and promptly after a Chrome security release (https://chromereleases.googleblog.com).

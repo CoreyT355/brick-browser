@@ -60,25 +60,5 @@ if [[ $ADHOC -eq 0 ]]; then
 fi
 
 echo "→ Packaging $DMG"
-# The disk image opens as a styled window: Brick on the left, an arrow, the Applications shortcut on the right
-# (layout in scripts/dmg-settings.py, background drawn by scripts/make-dmg-background.swift). dmgbuild writes the
-# window settings itself, so no Finder automation is involved. It is installed into build/dmgbuild-venv on first use.
-VENV="$ROOT/build/dmgbuild-venv"
-if [[ ! -x "$VENV/bin/dmgbuild" ]]; then
-  run python3 -m venv "$VENV"
-  run "$VENV/bin/pip" install --quiet "dmgbuild==2.0.0"
-fi
-BG="$ROOT/build/dmg-background"
-run rm -rf "$DMG" "$BG"
-run swift "$ROOT/scripts/make-dmg-background.swift" "$BG"
-run "$VENV/bin/dmgbuild" -s "$ROOT/scripts/dmg-settings.py" -D app="$APP" -D background="$BG/background.png" \
-  -D icon="$ROOT/Resources/Brand/AppIcon.icns" Brick "$DMG"
-run rm -rf "$BG"
-if [[ $ADHOC -eq 0 ]]; then
-  run codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-  echo "→ Notarizing the disk image"
-  notarize "$DMG"
-  run xcrun stapler staple "$DMG"
-fi
-
-echo "✓ $DMG"
+BRICK_DRY_RUN=$DRY BRICK_SIGN_IDENTITY="$IDENTITY" BRICK_NOTARY_PROFILE="${BRICK_NOTARY_PROFILE:-}" \
+  "$ROOT/scripts/make-dmg.sh" "$APP" "$DMG"

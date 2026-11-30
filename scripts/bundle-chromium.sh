@@ -4,6 +4,8 @@
 #   Contents/Frameworks/Chromium Framework.framework       Chromium, with BrickEngine inside (see Package.swift)
 # Usage: scripts/bundle-chromium.sh [chromium-out-dir]     (default /Volumes/BrickChromium/chromium/src/out/Brick)
 #        BRICK_STRIP=1 scripts/bundle-chromium.sh <out>     a release build without its symbol table (smaller)
+#        BRICK_RELEASE=1 scripts/bundle-chromium.sh <out>   for distribution: optimized Swift, the real keychain,
+#                                                           stripped (scripts/release-chromium.sh uses this)
 # The app is placed inside the Chromium output folder because a component build's framework finds its libraries
 # there (its rpath is relative to the framework). Build Chromium first (autoninja -C <out> chrome).
 set -euo pipefail
@@ -16,9 +18,11 @@ APP="$OUT/${BRICK_APP_NAME:-Brick}.app"
 [[ -d "$FRAMEWORK" ]] || { echo "No Chromium build at $OUT (build the chrome target first)"; exit 1; }
 
 cd "$ROOT"
-echo "→ swift build (debug, Chromium engine)"
+CONFIG=debug
+[[ -n "${BRICK_RELEASE:-}" ]] && CONFIG=release && BRICK_STRIP=1
+echo "→ swift build ($CONFIG, Chromium engine)"
 export BRICK_ENGINE=chromium BRICK_CHROMIUM_FRAMEWORKS="$FRAMEWORKS"
-SWIFT=(swift build --scratch-path "$ROOT/.build-chromium" -c debug)
+SWIFT=(swift build --scratch-path "$ROOT/.build-chromium" -c "$CONFIG")
 "${SWIFT[@]}" --product Brick
 BIN="$("${SWIFT[@]}" --show-bin-path)"
 
@@ -32,8 +36,11 @@ COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 /usr/libexec/PlistBuddy -c "Add :BrickCommit string $COMMIT-chromium" \
   -c "Add :BrickBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
-# A debug Swift build: no keychain prompt on every rebuild (see runMessageLoop in brick_engine_mac.mm).
-/usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"
+# Test builds: no keychain prompt on every rebuild (see runMessageLoop in brick_engine_mac.mm). Releases use the
+# login keychain, as CEF Brick's do.
+if [[ -z "${BRICK_RELEASE:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :BrickMockKeychain bool true" "$APP/Contents/Info.plist"
+fi
 cp "$ROOT/Resources/Brand/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/Adblock" "$APP/Contents/Resources/Licenses"
 cp "$ROOT/Resources/Adblock/"* "$APP/Contents/Resources/Adblock/"
