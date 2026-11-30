@@ -9,7 +9,7 @@ with Brick's changes from `chromium/`).
 
 Brick is in **beta** until 1.0: expect rough edges, and keep another browser around. The newest build is always at [releases/latest](https://github.com/CoreyT355/brick-browser/releases/latest).
 
-Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page (the repository is private for now, so you need access to it), open it and drag Brick to Applications. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
+Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page, open it and drag Brick to Applications. Brick needs a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later; Intel Macs aren't supported. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
 
 ## Architecture
 
@@ -47,10 +47,10 @@ python3 -I chromium/apply-brick.py <chromium>/src
 ```
 
 ```bash
-BRICK_OUT=out/BrickRelease chromium/compile-brick.sh chrome
+BRICK_CHROMIUM_SRC=<chromium>/src chromium/compile-brick.sh chrome
 ```
 
-`apply-brick.py` can run again at any time; it exits non-zero naming any anchor it couldn't find, which is the first thing to fix after a Chromium update. `compile-brick.sh` copies `chromium/src` into the checkout before building, so edit Brick's Chromium files in this repository and rebuild with it. Its paths, and the default Chromium output folder in `Package.swift` and the scripts, assume the checkout at `/Volumes/BrickChromium/chromium`; pass another output folder to `scripts/bundle.sh` / `scripts/release.sh` or set `BRICK_CHROMIUM_FRAMEWORKS`.
+`apply-brick.py` can run again at any time; it exits non-zero naming any anchor it couldn't find, which is the first thing to fix after a Chromium update. `compile-brick.sh` copies `chromium/src` into the checkout before building, so edit Brick's Chromium files in this repository and rebuild with it. Point the scripts at your checkout with `BRICK_CHROMIUM_SRC=<chromium>/src` (otherwise they assume `/Volumes/BrickChromium/chromium/src`), and put depot_tools on `PATH` or set `BRICK_DEPOT_TOOLS`. `scripts/bundle.sh` and `scripts/release.sh` also take the Chromium output folder as their first argument.
 
 **Brick.** Builds Brick's Swift app against that Chromium and assembles `build/Brick.app` (a debug build with the smoke harness; `BRICK_APP_NAME=BrickDev` names it `build/BrickDev.app` instead):
 
@@ -188,8 +188,8 @@ Browser Company (Arc); those names are used only to describe compatibility.
 Built on [Chromium](https://www.chromium.org) (BSD), with Brick's changes in `chromium/`. Ad blocking uses
 [uBlock Origin](https://github.com/gorhill/uBlock)'s engines (GPLv3). Full notices ship in the app under
 `Contents/Resources/Licenses` (`THIRD_PARTY_NOTICES.md`, `CHROMIUM-CREDITS.html`, `GPLv3.txt`). The GPLv3 requires the complete source to be
-available to everyone you give a build to. While this repository is private, share builds only with
-people who have access to it; make it public before distributing Brick more widely.
+available to everyone you give a build to; this repository is that source, including Brick's changes to
+Chromium in `chromium/`.
 
 Report security problems as described in [SECURITY.md](SECURITY.md).
 

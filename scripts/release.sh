@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds, signs, notarizes and packages Brick for distribution outside the Mac App Store: build/Brick.app and
 # build/Brick.dmg (the installer window is scripts/make-dmg.sh).
-# Usage: scripts/release.sh [chromium-out-dir] [--dry-run]   (default /Volumes/BrickChromium/chromium/src/out/BrickRelease)
+# Usage: scripts/release.sh [chromium-out-dir] [--dry-run]   (default $BRICK_CHROMIUM_SRC/out/BrickRelease)
 #   --dry-run builds the app, then prints the signing, notarization and packaging commands instead of running them.
 #   BRICK_SIGN_IDENTITY   Developer ID Application identity, or "-" for an ad hoc signature (no notarization)
 #   BRICK_NOTARY_PROFILE  notarytool keychain profile; without it the app and disk image are signed but not notarized
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT=/Volumes/BrickChromium/chromium/src/out/BrickRelease
+OUT="${BRICK_CHROMIUM_SRC:-/Volumes/BrickChromium/chromium/src}/out/BrickRelease"
 DRY=0
 for arg in "$@"; do
   if [[ "$arg" == "--dry-run" ]]; then DRY=1; else OUT="$arg"; fi

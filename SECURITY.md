@@ -1,6 +1,6 @@
 # Security policy
 
-Brick is a hobby project built on the Chromium Embedded Framework. It is provided as is, without
+Brick is a hobby project built on its own build of Chromium. It is provided as is, without
 warranty, and security updates are best-effort. Chromium is patched frequently; Brick may lag behind
 current Chrome releases. Do not rely on it for high-risk browsing.
 

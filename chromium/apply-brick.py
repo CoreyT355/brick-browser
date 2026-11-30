@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Applies Brick's changes to a plain Chromium 159 checkout (chromium/src).
 
-Usage: python3 -I apply-brick.py /Volumes/BrickChromium/chromium/src
+Usage: python3 -I apply-brick.py <chromium checkout>/src
 Copies the new Brick files from src/ next to this script and edits Chromium's own files in place. Each edit is skipped when it is
 already there, so the script can be run again. Exits non-zero when an anchor is missing.
 """

@@ -2,7 +2,7 @@
 # Builds Brick's Swift app against Brick's Chromium build and assembles Brick.app:
 #   Contents/MacOS/Brick                                   Brick's Swift app (the main program)
 #   Contents/Frameworks/Chromium Framework.framework       Chromium, with BrickEngine inside (see Package.swift)
-# Usage: scripts/bundle.sh [chromium-out-dir]     (default /Volumes/BrickChromium/chromium/src/out/BrickRelease)
+# Usage: scripts/bundle.sh [chromium-out-dir]     (default $BRICK_CHROMIUM_SRC/out/BrickRelease)
 #        BRICK_APP_NAME=BrickDev scripts/bundle.sh       build/BrickDev.app instead of build/Brick.app
 #        BRICK_STRIP=1 scripts/bundle.sh                 without the framework's symbol table (smaller)
 #        BRICK_RELEASE=1 scripts/bundle.sh               for distribution: optimized Swift, the real keychain, stripped,
@@ -11,7 +11,7 @@
 # finds its libraries inside the Chromium output folder, so with one the app is assembled there instead.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${1:-/Volumes/BrickChromium/chromium/src/out/BrickRelease}"
+OUT="${1:-${BRICK_CHROMIUM_SRC:-/Volumes/BrickChromium/chromium/src}/out/BrickRelease}"
 FRAMEWORKS="$OUT/Chromium.app/Contents/Frameworks"
 FRAMEWORK="$FRAMEWORKS/Chromium Framework.framework"
 [[ -d "$FRAMEWORK" ]] || { echo "No Chromium build at $OUT (build the chrome target first)"; exit 1; }

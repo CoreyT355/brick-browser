@@ -11,7 +11,7 @@
     <!-- navigator.geolocation, after Brick's own permission prompt. -->
     <key>com.apple.security.personal-information.location</key>
     <true/>
-    <!-- Brick loads the Chromium Embedded Framework at runtime with dlopen. -->
+    <!-- Carried over from the CEF engine, which was loaded with dlopen. Chromium Framework is signed with the same team ID, so this may no longer be needed; untested without it. -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
 </dict>
