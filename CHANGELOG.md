@@ -12,6 +12,11 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Security
+- Google Safe Browsing: Brick warns before opening known phishing and malware sites, the way Chrome does. It
+  downloads Google's lists of unsafe-site hash prefixes and only asks Google about a page when it matches one
+  (Google sees your IP and a short hash prefix, never the address).
+
 ## Build 137 — 0.2.0 — 2026-11-29
 
 ### Added
