@@ -1,15 +1,40 @@
-# Brick
+<p align="center">
+  <img src="Resources/Brand/brick-icon-1024.png" width="128" alt="Brick's app icon">
+</p>
 
-A Mac browser in the spirit of Arc: vertical sidebar, Spaces, pinned tabs with a
-Today list that auto-archives, a command bar, and a little window for links from
-other apps. It's a native Swift/AppKit shell over **Brick's own build of Chromium** (Chromium 159
-with Brick's changes from `chromium/`).
+<h1 align="center">Brick</h1>
+
+<p align="center">
+  <b>A Mac browser that keeps your tabs in a sidebar, sorted into Spaces.</b><br>
+  Native Swift and AppKit on top of Brick's own build of Chromium. Inspired by Arc.
+</p>
+
+<p align="center">
+  <a href="https://github.com/CoreyT355/brick-browser/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/CoreyT355/brick-browser?include_prereleases&label=download&color=c2410c"></a>
+  <img alt="macOS 14 or later on Apple silicon" src="https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20silicon-555">
+  <img alt="License: GPLv3" src="https://img.shields.io/badge/license-GPLv3-555">
+</p>
+
+## What's inside
+
+- 🗂️ **Sidebar and Spaces.** Tabs live down the side, grouped into Spaces, each with its own colour (and its own profile, if you like).
+- 📌 **Pinned tabs, folders and a Today list** that archives tabs you haven't touched, so the sidebar stays tidy.
+- ⌨️ **Command bar** (⌘T) for opening, searching and jumping between tabs.
+- 🪟 **Split view, Peek and a Little Window** for links you open from other apps.
+- 🛡️ **Ad blocking built in** (uBlock Origin's engines) and **Safe Browsing** warnings for phishing and malware sites.
+- 🧩 **Chrome extensions** from the Chrome Web Store.
+- 🔒 **No accounts, analytics or telemetry.** Your data stays on your Mac.
+- 📥 **Import** your Arc spaces or bookmarks from Chrome-family browsers.
 
 ## Install
 
-Brick is in **beta** until 1.0: expect rough edges, and keep another browser around. The newest build is always at [releases/latest](https://github.com/CoreyT355/brick-browser/releases/latest).
+1. Download `Brick.dmg` from the [latest release](https://github.com/CoreyT355/brick-browser/releases/latest).
+2. Open it and drag Brick to Applications.
+3. Launch it. Builds are signed and notarized, so macOS opens them without complaint.
 
-Download `Brick.dmg` from the repository's [Releases](https://github.com/CoreyT355/brick-browser/releases) page, open it and drag Brick to Applications. Brick needs a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later; Intel Macs aren't supported. Builds are signed with a Developer ID and notarized. Brick > About Brick shows the version, build number and commit of the copy you're running, and Brick > Check for Updates… opens the Releases page.
+You'll need a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later; Intel Macs aren't supported.
+Brick is in **beta** until 1.0, so expect rough edges and keep another browser around. Brick > About Brick shows the
+version, build and commit you're running, and Brick > Check for Updates… opens the Releases page.
 
 ## Differences from Chrome
 
