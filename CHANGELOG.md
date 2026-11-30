@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 137 — 0.2.0 — 2026-11-29
+
 ### Added
 - Memory saver: a tab you haven't looked at for an hour unloads its page and stays in the sidebar, asleep, until you
   click it. Tabs playing sound or video, or with text you've typed, stay loaded. Settings > General > Unload
