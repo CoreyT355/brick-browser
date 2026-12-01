@@ -1438,18 +1438,26 @@ static os_log_t BKExtensionsLog() {
 
 /// The pinned extension buttons: the toolbar's extensions container is the group (not the location bar, which has
 /// the address field) with the most pop-up buttons, and its last pop-up button is the Extensions (puzzle-piece) menu.
-/// Other items Chrome may put in it (a site-access request button, separators) are skipped.
-- (NSArray *)bk_extensionButtons {
-  if (!_pageWindow) return @[];
-  id toolbar = BKAXFindToolbar(_pageWindow.contentView, 0);
-  NSArray *container = nil;
-  for (id child in BKAXChildren(toolbar)) {
+/// Other items Chrome may put in it (a site-access request button, separators) are skipped. The container is searched
+/// for at any depth: some Chrome versions (CEF 143) nest it with the location bar inside one more group.
+static void BKAXFindExtensionContainer(id el, int depth, NSArray **best) {
+  if (!el || depth > 8) return;
+  for (id child in BKAXChildren(el)) {
     if (![BKAXRole(child) isEqualToString:NSAccessibilityGroupRole]) continue;
-    if (BKAXContainsRole(child, NSAccessibilityTextFieldRole, 0)) continue;
+    if (BKAXContainsRole(child, NSAccessibilityTextFieldRole, 0)) {
+      BKAXFindExtensionContainer(child, depth + 1, best);
+      continue;
+    }
     NSMutableArray *popUps = [NSMutableArray array];
     BKAXCollectPopUps(child, 0, popUps);
-    if (popUps.count >= MAX(container.count, 1)) container = popUps;
+    if (popUps.count >= MAX((*best).count, 1)) *best = popUps;
   }
+}
+
+- (NSArray *)bk_extensionButtons {
+  if (!_pageWindow) return @[];
+  NSArray *container = nil;
+  BKAXFindExtensionContainer(BKAXFindToolbar(_pageWindow.contentView, 0), 0, &container);
   if (container.count < 2) return @[];
   return [container subarrayWithRange:NSMakeRange(0, container.count - 1)];
 }
@@ -1474,6 +1482,15 @@ static os_log_t BKExtensionsLog() {
     if (name.length && [BKAXName(b).lowercaseString hasPrefix:name.lowercaseString]) { button = b; break; }
   }
   NSArray *buttons = [self bk_extensionButtons];
+  // Chrome may label the button with a shorter name than the manifest's ("Color Picker" for "Color Picker -
+  // Eyedropper Tool"): among the extension buttons (never the Extensions menu), take one whose name starts the
+  // extension's name.
+  if (!button && name.length) {
+    for (id b in buttons) {
+      NSString *label = BKAXName(b).lowercaseString;
+      if (label.length >= 3 && [name.lowercaseString hasPrefix:label]) { button = b; break; }
+    }
+  }
   if (!button && index >= 0 && index < (NSInteger)buttons.count) button = buttons[index];
   static BOOL debug = getenv("BRICK_PAGE_DEBUG") != nullptr;
   if (!button) {
