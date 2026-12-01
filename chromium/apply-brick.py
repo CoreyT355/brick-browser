@@ -595,6 +595,43 @@ edit("components/safe_browsing/core/browser/db/sb_local_database_manager.cc",
      "Brick: Chrome-only lists, which a public API key can't download")
 print("safe browsing done")
 
+# Extension dialogs ("<extension> was added", and others tied to a tab) go over the tab's page in Brick's window.
+# Chrome anchors them to its own toolbar or window, which in Brick is hidden off screen.
+POST_INSTALL = "chrome/browser/ui/extensions/extension_post_install_dialog.cc"
+edit(POST_INSTALL,
+     '#include "chrome/browser/profiles/profile.h"\n',
+     '#include "chrome/browser/brick/brick_host.h"\n#include "chrome/browser/profiles/profile.h"\n',
+     '"chrome/browser/brick/brick_host.h"')
+edit(POST_INSTALL,
+     "  std::unique_ptr<ui::DialogModel> dialog_model = dialog_model_builder.Build();\n"
+     "  ShowDialog(native_window, weak_delegate->model()->extension_id(),\n",
+     "  std::unique_ptr<ui::DialogModel> dialog_model = dialog_model_builder.Build();\n"
+     "  if (brick::IsHosted()) {  // Brick: over the tab's page in Brick's window\n"
+     "    ShowWebModalDialog(web_contents, std::move(dialog_model));\n"
+     "    return;\n"
+     "  }\n"
+     "  ShowDialog(native_window, weak_delegate->model()->extension_id(),\n",
+     "Brick: over the tab's page in Brick's window")
+DIALOG_UTILS = "chrome/browser/ui/extensions/extension_dialog_utils_views.cc"
+edit(DIALOG_UTILS,
+     '#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"\n',
+     '#include "chrome/browser/brick/brick_host.h"\n'
+     '#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"\n',
+     '"chrome/browser/brick/brick_host.h"')
+edit(DIALOG_UTILS,
+     "                std::unique_ptr<ui::DialogModel> dialog_model) {\n"
+     "  ExtensionsContainerViews* const container =\n"
+     "      GetExtensionsContainerViews(web_contents);\n",
+     "                std::unique_ptr<ui::DialogModel> dialog_model) {\n"
+     "  if (brick::IsHosted() && web_contents) {  // Brick: over the tab's page in Brick's window\n"
+     "    ShowWebModalDialog(web_contents, std::move(dialog_model));\n"
+     "    return;\n"
+     "  }\n"
+     "  ExtensionsContainerViews* const container =\n"
+     "      GetExtensionsContainerViews(web_contents);\n",
+     "Brick: over the tab's page in Brick's window")
+print("extension dialogs done")
+
 if MISSING:
     sys.exit(f"{len(MISSING)} anchors missing")
 
