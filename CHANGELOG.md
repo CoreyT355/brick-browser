@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 146 — 0.2.2 — 2026-12-01
+
 ### Fixed
 - The "<extension> was added" message after installing an extension appears over the page in Brick's window,
   instead of small and off the left edge of the screen.
