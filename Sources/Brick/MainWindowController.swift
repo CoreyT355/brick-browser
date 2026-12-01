@@ -1460,9 +1460,27 @@ final class PanelLights: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func closeWindow() { window?.performClose(nil) }
-    @objc private func minimizeWindow() { window?.performMiniaturize(nil) }
-    @objc private func zoomWindow() { window?.performZoom(nil) }
+    /// The Brick window these lights stand in for. In the revealed panel they live in the overlay window, a child of
+    /// the Brick window that can't close, minimize or zoom itself (it would only beep).
+    private var browserWindow: NSWindow? { window?.parent ?? window }
+
+    /// macOS won't close or minimize a window while its own close / minimize button is invisible (hidden or fully
+    /// transparent: it beeps instead), and those are invisible whenever these stand-ins show. So the real button is
+    /// shown for the moment of the action at 1% opacity (enough for macOS, too faint to see), then put back.
+    private func withRealButton(_ kind: NSWindow.ButtonType, _ action: (NSWindow) -> Void) {
+        guard let target = browserWindow else { return }
+        guard let button = target.standardWindowButton(kind) else { action(target); return }
+        let (wasHidden, alpha) = (button.isHidden, button.alphaValue)
+        button.isHidden = false
+        button.alphaValue = max(alpha, 0.01)
+        action(target)
+        button.isHidden = wasHidden
+        button.alphaValue = alpha
+    }
+
+    @objc private func closeWindow() { withRealButton(.closeButton) { $0.performClose(nil) } }
+    @objc private func minimizeWindow() { withRealButton(.miniaturizeButton) { $0.performMiniaturize(nil) } }
+    @objc private func zoomWindow() { browserWindow?.performZoom(nil) }
 }
 
 #if BRICK_SMOKE
@@ -1513,11 +1531,49 @@ extension MainWindowController {
         if let sidebar = root.sidebar, let overlay = overlayWindow {
             let overlayAbove = smokeOverlayAbovePage()
             lines.append("panel inOverlay=\(sidebar.window === overlay ? 1 : 0) frame=\(NSStringFromRect(sidebar.frame)) hidden=\(sidebar.isHidden ? 1 : 0) alpha=\(sidebar.alphaValue) overlayVisible=\(overlay.isVisible ? 1 : 0) overlayAbovePage=\(overlayAbove ? 1 : 0)")
+            // The stand-in traffic lights: who gets a click on each, and which view inside that window.
+            if let lights = overlay.root.subviews.first(where: { $0 is PanelLights }) as? PanelLights {
+                lines.append("lights hidden=\(lights.isHidden ? 1 : 0) frame=\(NSStringFromRect(lights.frame)) overlayIgnoresMouse=\(overlay.ignoresMouseEvents ? 1 : 0)")
+                for (name, button) in zip(["close", "minimize", "zoom"], lights.subviews) {
+                    let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                    let onScreen = overlay.convertPoint(toScreen: center)
+                    // hitTest takes the point in the receiver's superview: for the content view, window coordinates.
+                    let hit = overlay.contentView?.hitTest(center)
+                    let mainPoint = window.convertPoint(fromScreen: onScreen)
+                    lines.append("light \(name) owner=\(owner(onScreen)) overlayHit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") hitIsButton=\(hit === button ? 1 : 0) mainDragArea=\(dragArea(at: mainPoint).rawValue)")
+                }
+            } else {
+                lines.append("lights none in overlay")
+            }
         }
         return lines
     }
 
     var smokeSidebarVisible: Bool { sidebarVisible }
+
+    /// Clicks a stand-in traffic light in the revealed panel (0 close, 1 minimize, 2 zoom) with mouse events sent to
+    /// the overlay window, as a real click there would arrive.
+    func smokeClickPanelLight(_ index: Int) -> String {
+        guard let overlay = overlayWindow,
+              let lights = overlay.root.subviews.first(where: { $0 is PanelLights }), !lights.isHidden,
+              index < lights.subviews.count else { return "no lights" }
+        let button = lights.subviews[index]
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: overlay.windowNumber, context: nil, eventNumber: 0,
+                               clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+        }
+        guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return "no event" }
+        // The mouse-up waits in the queue: a button's mouse tracking after the mouse-down reads it from there.
+        NSApp.postEvent(up, atStart: false)
+        NSApp.sendEvent(down)
+        return "clicked"
+    }
+
+    var smokeWindowMiniaturized: Bool { window?.isMiniaturized ?? false }
+    var smokeWindowVisible: Bool { window?.isVisible ?? false }
+    func smokeDeminiaturize() { window?.deminiaturize(nil) }
 
     /// Puts the edge-reveal logic's pointer at window x (nil: the real pointer) and runs an update.
     func smokeEdgeHover(x: CGFloat?) {

@@ -12,6 +12,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Fixed
+- With the sidebar collapsed, the close and minimize buttons on the sidebar that slides out now work. Before,
+  clicking them only made the Mac beep.
+
 ## Build 146 — 0.2.2 — 2026-12-01
 
 ### Fixed

@@ -876,12 +876,28 @@ enum SmokeScenario {
                 controller.smokeEdgeHover(x: 3)
                 after(0.8) {
                     controller.smokeCollapsedReport().forEach { log("at edge: " + $0) }
-                    controller.smokeEdgeHover(x: 700)
-                    after(1.0) {
-                        controller.smokeCollapsedReport().prefix(1).forEach { log("away: " + $0) }
-                        controller.smokeEdgeHover(x: nil)
-                        log("done")
-                        finish()
+                    // The panel's stand-in minimize light minimizes the Brick window (it used to only beep).
+                    log("minimize light \(controller.smokeClickPanelLight(1))")
+                    after(1.5) {
+                        log("minimized=\(controller.smokeWindowMiniaturized ? 1 : 0)")
+                        controller.smokeDeminiaturize()
+                        after(1.5) {
+                            controller.smokeEdgeHover(x: 700)
+                            after(1.0) {
+                                controller.smokeCollapsedReport().prefix(1).forEach { log("away: " + $0) }
+                                // The stand-in close light closes the window.
+                                controller.smokeEdgeHover(x: 3)
+                                after(0.8) {
+                                    log("close light \(controller.smokeClickPanelLight(0))")
+                                    after(1.0) {
+                                        log("window closed=\(controller.smokeWindowVisible ? 0 : 1)")
+                                        controller.smokeEdgeHover(x: nil)
+                                        log("done")
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
