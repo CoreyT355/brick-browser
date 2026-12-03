@@ -882,9 +882,20 @@ enum SmokeScenario {
                         log("minimized=\(controller.smokeWindowMiniaturized ? 1 : 0)")
                         controller.smokeDeminiaturize()
                         after(1.5) {
+                            // An empty click-through child window, as the engine leaves over a page once it has shown
+                            // a Chrome dialog: it must not keep the panel open (it used to, until the tab closed).
+                            let holder = NSWindow(contentRect: target.window.frame.insetBy(dx: 40, dy: 40), styleMask: .borderless,
+                                                  backing: .buffered, defer: false)
+                            holder.isOpaque = false
+                            holder.backgroundColor = .clear
+                            holder.ignoresMouseEvents = true
+                            holder.isReleasedWhenClosed = false
+                            target.window.addChildWindow(holder, ordered: .above)
                             controller.smokeEdgeHover(x: 700)
                             after(1.0) {
                                 controller.smokeCollapsedReport().prefix(1).forEach { log("away: " + $0) }
+                                target.window.removeChildWindow(holder)
+                                holder.orderOut(nil)
                                 // The stand-in close light closes the window.
                                 controller.smokeEdgeHover(x: 3)
                                 after(0.8) {

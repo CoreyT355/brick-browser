@@ -855,6 +855,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // canReveal: sidebar collapsed, progress 0, no buttons pressed
         let canReveal = sidebarVisible == false && root.sidebarProgress == 0 && NSEvent.pressedMouseButtons == 0
 
+        // A press inside the panel holds it open only while a button is still down: a drag session, or a click that
+        // minimizes or closes the window, swallows the mouse-up, which would otherwise leave the panel stuck open.
+        if mouseDownInside && NSEvent.pressedMouseButtons == 0 { mouseDownInside = false }
+
         // suppressHide: dragging, menu tracking, or visible child window
         let suppressHide = mouseDownInside || menuTracking || hasVisibleChildWindow(window)
 
@@ -946,6 +950,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return layer < 0
     }
 
+    /// A visible window the person can use. The engine's click-through holders (the dialog host over a page, the
+    /// extension popup anchor) stay shown, empty, once used; only what they hold counts.
+    private func hasVisiblePopup(_ child: NSWindow) -> Bool {
+        guard child.isVisible else { return false }
+        if !child.ignoresMouseEvents { return true }
+        return (child.childWindows ?? []).contains { hasVisiblePopup($0) }
+    }
+
     private func hasVisibleChildWindow(_ window: NSWindow) -> Bool {
         // Check sheets
         for child in window.sheets {
@@ -954,7 +966,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Check child windows
         // The page overlay is part of this window, not a popup.
         for child in (window.childWindows ?? []) where !(child is PageOverlayWindow) {
-            if child.isVisible && child != window { return true }
+            if hasVisiblePopup(child) { return true }
         }
         // Check Popover windows
         for appWindow in NSApp.windows {
@@ -1524,7 +1536,7 @@ extension MainWindowController {
         let edge = screen(3, fromTop: content.height / 2)
         let strip = screen(content.width / 2, fromTop: 4)
         let pageTop = screen(content.width / 2, fromTop: 16)
-        var lines = ["collapsed visible=\(sidebarVisible ? 1 : 0) progress=\(root.sidebarProgress) reveal=\(root.revealProgress) poll=\(revealPollTimer != nil ? 1 : 0)"]
+        var lines = ["collapsed visible=\(sidebarVisible ? 1 : 0) progress=\(root.sidebarProgress) reveal=\(root.revealProgress) poll=\(revealPollTimer != nil ? 1 : 0) revealed=\(edgeReveal.isRevealed ? 1 : 0) holdOpen=\(mouseDownInside ? "mouseDown " : "")\(menuTracking ? "menu " : "")\(hasVisibleChildWindow(window) ? "child" : "")"]
         lines.append("edge owner=\(owner(edge)) x=\(pointerXInWindow(screenPoint: edge).map { String($0) } ?? "nil")")
         lines.append("strip owner=\(owner(strip)) pageTop owner=\(owner(pageTop))")
         lines.append("overlay frames=\(overlayWindow?.currentInteractiveFrames().map { NSStringFromRect($0) } ?? [])")
