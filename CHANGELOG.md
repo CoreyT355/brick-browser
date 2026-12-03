@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 154 — 0.2.4 — 2026-12-03
+
 ### Fixed
 - Full-screen video (double-clicking a YouTube video, or a player's full-screen button) now fills the screen in
   Brick. Before, it opened a bare Chrome window. Press Esc to leave full screen.
