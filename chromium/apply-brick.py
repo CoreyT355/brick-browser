@@ -632,6 +632,41 @@ edit(DIALOG_UTILS,
      "Brick: over the tab's page in Brick's window")
 print("extension dialogs done")
 
+# Page full screen stays inside the tab's view, as Chrome does for a captured tab: Chrome's own (hidden) window must
+# not go full screen. Brick then fills its window with the page (BKTabDelegate -tab:didChangeFullscreen:).
+FULLSCREEN = "chrome/browser/ui/exclusive_access/fullscreen_controller.cc"
+edit(FULLSCREEN,
+     '#include "base/auto_reset.h"\n',
+     '#include "base/auto_reset.h"\n#include "chrome/browser/brick/brick_host.h"\n',
+     '"chrome/browser/brick/brick_host.h"')
+edit(FULLSCREEN,
+     "  if (enter_fullscreen) {\n"
+     "    if (web_contents->IsBeingVisiblyCaptured()) {\n",
+     "  if (enter_fullscreen) {\n"
+     "    if (web_contents->IsBeingVisiblyCaptured() ||\n"
+     "        brick::IsHosted()) {  // Brick: full screen inside Brick's window\n",
+     "Brick: full screen inside Brick's window")
+# Any of Brick's shown tabs may ask, not only the hidden window's active tab (its full screen stays in its view).
+edit(FULLSCREEN,
+     "  if (web_contents != exclusive_access_manager()\n"
+     "                          ->context()\n"
+     "                          ->GetWebContentsForExclusiveAccess()) {\n",
+     "  if (!brick::IsHosted() &&  // Brick: any shown tab, not just Chrome's active one\n"
+     "      web_contents != exclusive_access_manager()\n"
+     "                          ->context()\n"
+     "                          ->GetWebContentsForExclusiveAccess()) {\n",
+     "Brick: any shown tab, not just Chrome's active one")
+# A page activating itself (full screen, window.focus()) must not show Chrome's hidden window.
+edit("chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc",
+     "  browser_->GetTabStripModel()->ActivateTabAt(index);\n"
+     "  window_->Activate();\n",
+     "  browser_->GetTabStripModel()->ActivateTabAt(index);\n"
+     "  if (!brick::IsHosted()) {  // Brick: Chrome's window stays hidden\n"
+     "    window_->Activate();\n"
+     "  }\n",
+     "Brick: Chrome's window stays hidden")
+print("page full screen done")
+
 if MISSING:
     sys.exit(f"{len(MISSING)} anchors missing")
 

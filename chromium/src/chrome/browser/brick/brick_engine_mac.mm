@@ -127,6 +127,7 @@ NSNotificationName const BKDownloadDidUpdateNotification = @"BKDownloadDidUpdate
 - (void)bk_navigationStarted;
 - (void)bk_destroyed;
 - (void)bk_audibleChanged:(BOOL)audible;
+- (void)bk_fullscreenChanged:(BOOL)fullscreen;
 - (void)bk_videoPlayer:(const content::MediaPlayerId&)player playing:(BOOL)playing;
 - (content::WebContents*)bk_contents;
 @end
@@ -219,6 +220,13 @@ class TabObserver : public content::WebContentsObserver {
                            const content::MediaPlayerId& id,
                            WebContentsObserver::MediaStoppedReason reason) override {
     [tab_ bk_videoPlayer:id playing:NO];
+  }
+  // Page full screen (a video's full-screen button): hosted, Chrome keeps it
+  // inside the tab's view (fullscreen_controller.cc), and Brick fills its
+  // window with that view.
+  void DidToggleFullscreenModeForTab(bool entered_fullscreen,
+                                     bool will_cause_resize) override {
+    [tab_ bk_fullscreenChanged:entered_fullscreen];
   }
   void WebContentsDestroyed() override { [tab_ bk_destroyed]; }
 
@@ -1431,6 +1439,20 @@ static NSMutableDictionary<NSString*, BKProfile*>* g_named_profiles = nil;
 }
 - (BOOL)isAudioMuted {
   return _contents && _contents->IsAudioMuted();
+}
+- (BOOL)isFullscreen {
+  return _contents && _contents->IsFullscreen();
+}
+- (void)exitFullscreen {
+  if (_contents && _contents->IsFullscreen()) {
+    // Brick changes its own window afterwards, which sends the page its new size.
+    _contents->ExitFullscreen(/*will_cause_resize=*/false);
+  }
+}
+- (void)bk_fullscreenChanged:(BOOL)fullscreen {
+  if ([_delegate respondsToSelector:@selector(tab:didChangeFullscreen:)]) {
+    [_delegate tab:self didChangeFullscreen:fullscreen];
+  }
 }
 // The tab's DevTools session, attached the first time one of the calls below
 // needs it.

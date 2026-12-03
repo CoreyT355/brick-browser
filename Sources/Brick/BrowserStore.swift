@@ -934,6 +934,15 @@ extension BrowserStore: BKTabDelegate {
         sessions.first { $0.selectedItemID == id }?.onOverscroll?(tab, deltaX)
     }
 
+    func tab(_ tab: BKTab, didChangeFullscreen fullscreen: Bool) {
+        guard let id = id(for: tab) else { return }
+        if let owner = sessions.first(where: { $0.shownTabIDs.contains(id) }) {
+            owner.onFullscreen?(tab, fullscreen)
+        } else if fullscreen {
+            tab.exitFullscreen()  // not on screen in any window
+        }
+    }
+
     func tab(_ tab: BKTab, didBlockRequestToURL url: String) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].blocked += 1

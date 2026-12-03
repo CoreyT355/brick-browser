@@ -12,6 +12,13 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Fixed
+- Full-screen video (double-clicking a YouTube video, or a player's full-screen button) now fills the screen in
+  Brick. Before, it opened a bare Chrome window. Press Esc to leave full screen.
+- With the sidebar collapsed, the sidebar that slides out now hides again when you move the pointer away. Before,
+  it could stay open, for example after an extension was added or after dragging a tab.
+- With the sidebar collapsed, the close and minimize buttons on the sidebar that slides out now work again.
+
 ## Build 150 — 0.2.3 — 2026-12-01
 
 ### Fixed

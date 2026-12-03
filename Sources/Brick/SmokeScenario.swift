@@ -29,6 +29,7 @@ enum SmokeScenario {
             case "peek-esc": peekEsc(delegate)
             case "little": little(delegate)
             case "collapsed": collapsed(delegate)
+            case "fullscreen": fullscreen(delegate)
             case "swipe": swipe(delegate)
             case "space-swipe": spaceSwipe(delegate)
             case "memory": memory(delegate)
@@ -859,6 +860,39 @@ enum SmokeScenario {
     }
     }
     }
+    }
+
+    /// Page full screen (a video's full-screen button): the page fills Brick's window in macOS full screen, no Chrome
+    /// window appears, and Esc brings everything back.
+    @MainActor private static func fullscreen(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        func pageState(_ tab: BKTab, then: @escaping @MainActor (String) -> Void) {
+            tab.evaluate(withUserGesture: "document.title = 'fs ' + (document.fullscreenElement ? 1 : 0) + ' ' + innerWidth + 'x' + innerHeight")
+            after(0.6) { then(target.session.selectedItemID.flatMap { target.store.live[$0]?.title } ?? "") }
+        }
+        openAndWait(target, "https://example.com/") { _, tab in
+            log("before: " + controller.smokeFullscreenReport())
+            controller.smokeFocusPage()  // Chromium refuses full screen to a page without focus
+            tab.evaluate(withUserGesture: "document.body.requestFullscreen().then(() => document.title = 'request ok', e => document.title = 'request failed: ' + e.message)")
+            after(1.0) { log("request: " + (target.session.selectedItemID.flatMap { target.store.live[$0]?.title } ?? "")) }
+            after(3.0) {
+                log("entered: " + controller.smokeFullscreenReport())
+                pageState(tab) { state in
+                    log("entered page: \(state)")
+                    controller.smokePressEscape()
+                    after(3.0) {
+                        log("after esc: " + controller.smokeFullscreenReport())
+                        pageState(tab) { state in
+                            log("after esc page: \(state)")
+                            log("done")
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Sidebar collapsed: window ownership at the edge and above the page, and the edge reveal.

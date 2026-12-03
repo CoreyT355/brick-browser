@@ -46,6 +46,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var smokePointer: NSPoint?
     #endif
     private var mouseDownInside = false
+    /// The page in full screen (a video's full-screen button), if any: it fills the window.
+    private var fullscreenTab: BKTab?
+    /// Brick put the window into macOS full screen for that page, so it takes it out again afterwards.
+    private var fullscreenOwnsWindow = false
+    private var fullscreenEscMonitor: Any?
     private var menuTracking = false
     private var sideSubscription: AnyCancellable?
     private var spaceChangeSubscription: AnyCancellable?
@@ -95,6 +100,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.applyPaneLayout()
         }
         session.onOverscroll = { [weak self] tab, dx in self?.handleOverscroll(tab, dx) }
+        session.onFullscreen = { [weak self] tab, on in self?.pageFullscreenChanged(tab, on) }
         session.onPeek = { [weak self] url, source in self?.showPeek(url, from: source) }
         spaceChangeSubscription = session.$selectedSpaceID.sink { [weak self] _ in
             self?.updateThemeColor()
@@ -105,6 +111,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         store.activeSession = session
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        // Left macOS full screen another way (the green button, ⌃⌘F): the page leaves it too.
+        guard fullscreenTab != nil else { return }
+        fullscreenOwnsWindow = false
+        leavePageFullscreen()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -122,6 +135,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let m = dragMonitorEdge2 { NSEvent.removeMonitor(m) }
         if let m = mouseDownEdge { NSEvent.removeMonitor(m) }
         if let m = mouseUpEdge { NSEvent.removeMonitor(m) }
+        if let m = fullscreenEscMonitor { NSEvent.removeMonitor(m) }
         menuBeginObserver?.cancel()
         menuEndObserver?.cancel()
     }
@@ -369,6 +383,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func show(_ tabs: [BKTab], focused: Int) {
         let newFocus = tabs.indices.contains(focused) ? tabs[focused] : nil
         let samePanes = tabs.count == shownPanes.count && zip(tabs, shownPanes).allSatisfy { $0 === $1 }
+        if let page = fullscreenTab, !tabs.contains(where: { $0 === page }) { leavePageFullscreen() }
         if samePanes && newFocus === shownTab {
             applyPaneLayout()
             newFocus?.activate()
@@ -405,6 +420,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         paneOverlay.frame = webCard.bounds
         paneRing.isHidden = true
         guard !shownPanes.isEmpty else {
+            paneOverlay.paneFrames = []
+            paneOverlay.setDividers([]) { _, _ in }
+            return
+        }
+        for tab in shownPanes { tab.view.isHidden = fullscreenTab.map { $0 !== tab } ?? false }
+        if let page = fullscreenTab, shownPanes.contains(where: { $0 === page }) {
+            // Page full screen: that pane alone fills the card, which fills the window.
+            page.view.autoresizingMask = [.width, .height]
+            page.view.frame = webCard.bounds
+            page.view.layer?.borderWidth = 0
             paneOverlay.paneFrames = []
             paneOverlay.setDividers([]) { _, _ in }
             return
@@ -696,9 +721,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private static let gestureDebug = UserDefaults.standard.bool(forKey: "BrickGestureDebug")
+    static let gestureDebug = UserDefaults.standard.bool(forKey: "BrickGestureDebug")
     private static let gestureLogger = Logger(subsystem: "dev.brick.Brick", category: "gesture")
-    private static func gestureLog(_ line: String) { gestureLogger.notice("[gesture] \(line, privacy: .public)") }
+    static func gestureLog(_ line: String) { gestureLogger.notice("[gesture] \(line, privacy: .public)") }
 
     private func handleGesture(_ event: NSEvent) {
         // The event may come from the overlay window that holds the revealed sidebar when it is collapsed (a child
@@ -770,6 +795,57 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// A short centered message at the bottom of the page ("Link copied").
     func showToast(_ message: String) { MessageToast.show(message, in: pageHost) }
 
+    // MARK: Page full screen
+
+    /// A page asked for full screen (or left it). Chromium keeps it inside the tab's view; Brick makes that view
+    /// fill the window, with no sidebar or margins, and puts the window into macOS full screen.
+    private func pageFullscreenChanged(_ tab: BKTab, _ on: Bool) {
+        guard on else {
+            if fullscreenTab === tab { leavePageFullscreen() }
+            return
+        }
+        guard let window, shownPanes.contains(where: { $0 === tab }) else { tab.exitFullscreen(); return }
+        if let other = fullscreenTab, other !== tab { other.exitFullscreen() }
+        fullscreenTab = tab
+        if !findHost.isHidden { closeFind() }
+        closePeek(animated: false)
+        root.pageFullscreen = true
+        webCard.layer?.cornerRadius = 0
+        root.layoutSubtreeIfNeeded()
+        applyPaneLayout()
+        runEdgeRevealUpdate(pointerX: pointerXInWindow())  // hides a revealed sidebar panel
+        if fullscreenEscMonitor == nil {
+            fullscreenEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let page = self.fullscreenTab, event.keyCode == 53,
+                      let key = NSApp.keyWindow, key === self.window || key.parent === self.window else { return event }
+                page.exitFullscreen()
+                return nil
+            }
+        }
+        if !window.styleMask.contains(.fullScreen) {
+            fullscreenOwnsWindow = true
+            window.toggleFullScreen(nil)
+        }
+        showToast("Press Esc to exit full screen")
+    }
+
+    /// Back to the normal layout, and out of macOS full screen if Brick entered it for the page.
+    private func leavePageFullscreen() {
+        guard let page = fullscreenTab else { return }
+        fullscreenTab = nil
+        if let m = fullscreenEscMonitor { NSEvent.removeMonitor(m); fullscreenEscMonitor = nil }
+        if page.isFullscreen { page.exitFullscreen() }
+        root.pageFullscreen = false
+        webCard.layer?.cornerRadius = 16
+        root.layoutSubtreeIfNeeded()
+        applyPaneLayout()
+        runEdgeRevealUpdate(pointerX: pointerXInWindow())
+        if fullscreenOwnsWindow {
+            fullscreenOwnsWindow = false
+            if let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        }
+    }
+
     func toggleSidebar() {
         edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
         revealHideTimer?.invalidate()
@@ -810,6 +886,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mouseDownEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self else { return event }
             let sidebarWidth: CGFloat = 250
+            if Self.gestureDebug, self.edgeReveal.isRevealed {
+                let source = event.window.map { w -> String in
+                    if w === self.window { return "main" }
+                    if w === self.overlayWindow { return "overlay" }
+                    return String(describing: type(of: w))
+                } ?? "nil"
+                let p = event.locationInWindow
+                Self.gestureLog("panel mouseDown win=\(source) at=\(Int(p.x)),\(Int(p.y)) overlayIgnores=\(self.overlayWindow?.ignoresMouseEvents == true ? 1 : 0) reveal=\(self.root.revealProgress)")
+            }
             guard let x = self.pointerXInWindow() else { return event }
             let distance = CGFloat(edgeDistance(pointerX: x, boundsWidth: Double(self.root.bounds.width), side: self.root.side))
             if self.edgeReveal.isRevealed && distance <= sidebarWidth {
@@ -850,7 +935,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let now = CACurrentMediaTime()
 
         // isEnabled: sidebar must be collapsed (so a pin-open animation force-hides)
-        let isEnabled = sidebarVisible == false && root.sidebarProgress == 0
+        let isEnabled = sidebarVisible == false && root.sidebarProgress == 0 && fullscreenTab == nil
 
         // canReveal: sidebar collapsed, progress 0, no buttons pressed
         let canReveal = sidebarVisible == false && root.sidebarProgress == 0 && NSEvent.pressedMouseButtons == 0
@@ -1003,6 +1088,8 @@ final class RootView: NSView {
     var toggleFrame = NSRect(x: 78, y: 0, width: 28, height: 28)
     /// Height of the top bar row (the traffic lights' row).
     var chromeHeight: CGFloat = 32
+    /// A page is in full screen: the card fills the view, with no sidebar, panel or traffic lights.
+    var pageFullscreen = false { didSet { needsLayout = true } }
 
     static let panelInset: CGFloat = 16
     private var panelLights: PanelLights?
@@ -1320,6 +1407,15 @@ final class RootView: NSView {
         // Right-hand sidebar: the strip above the page holds the traffic lights (collapsed: just the frame).
         let top = side == .right ? margin + (34 - margin) * p : margin
         webCard?.frame = NSRect(x: card.minX, y: top, width: card.width, height: bounds.height - top - margin)
+        if pageFullscreen {
+            sidebar?.isHidden = true
+            panelBackground?.isHidden = true
+            hidePanelLights()
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window?.standardWindowButton(kind)?.isHidden = true
+            }
+            webCard?.frame = bounds
+        }
         if let find = findBar, let card = webCard {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
@@ -1476,22 +1572,35 @@ final class PanelLights: NSView {
     /// the Brick window that can't close, minimize or zoom itself (it would only beep).
     private var browserWindow: NSWindow? { window?.parent ?? window }
 
-    /// macOS won't close or minimize a window while its own close / minimize button is invisible (hidden or fully
-    /// transparent: it beeps instead), and those are invisible whenever these stand-ins show. So the real button is
-    /// shown for the moment of the action at 1% opacity (enough for macOS, too faint to see), then put back.
-    private func withRealButton(_ kind: NSWindow.ButtonType, _ action: (NSWindow) -> Void) {
-        guard let target = browserWindow else { return }
-        guard let button = target.standardWindowButton(kind) else { action(target); return }
-        let (wasHidden, alpha) = (button.isHidden, button.alphaValue)
-        button.isHidden = false
-        button.alphaValue = max(alpha, 0.01)
-        action(target)
-        button.isHidden = wasHidden
-        button.alphaValue = alpha
+    /// Logs (BrickGestureDebug) what the window did a moment after a light was pressed.
+    private func logAfterPress(_ name: String, _ target: NSWindow) {
+        guard MainWindowController.gestureDebug else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak target] in
+            MainWindowController.gestureLog("panel light \(name): window visible=\(target?.isVisible == true ? 1 : 0) minimized=\(target?.isMiniaturized == true ? 1 : 0)")
+        }
     }
 
-    @objc private func closeWindow() { withRealButton(.closeButton) { $0.performClose(nil) } }
-    @objc private func minimizeWindow() { withRealButton(.miniaturizeButton) { $0.performMiniaturize(nil) } }
+    // performClose / performMiniaturize act as a click on the window's own button, and macOS refuses them (silently or
+    // with a beep) while that button is hidden or covered, which it always is while these stand-ins show. So the
+    // window is asked directly: its delegate still gets its say before closing.
+    @objc private func closeWindow() {
+        guard let target = browserWindow else { return }
+        if target.delegate?.windowShouldClose?(target) ?? true { target.close() }
+        logAfterPress("close", target)
+    }
+    @objc private func minimizeWindow() {
+        guard let target = browserWindow else { return }
+        // miniaturize also refuses while the minimize button is hidden: show it for the moment at 1% opacity (enough
+        // for macOS, too faint to see). It doesn't need the button to be clickable, unlike performMiniaturize.
+        let button = target.standardWindowButton(.miniaturizeButton)
+        let (wasHidden, alpha) = (button?.isHidden ?? false, button?.alphaValue ?? 1)
+        button?.isHidden = false
+        button?.alphaValue = max(alpha, 0.01)
+        target.miniaturize(nil)
+        button?.isHidden = wasHidden
+        button?.alphaValue = alpha
+        logAfterPress("minimize", target)
+    }
     @objc private func zoomWindow() { browserWindow?.performZoom(nil) }
 }
 
@@ -1581,6 +1690,24 @@ extension MainWindowController {
         NSApp.postEvent(up, atStart: false)
         NSApp.sendEvent(down)
         return "clicked"
+    }
+
+    /// Page full screen: Brick's state, the window's, the card's size, and which windows are on screen.
+    func smokeFullscreenReport() -> String {
+        guard let window, let content = window.contentView else { return "no window" }
+        let visible = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 }.map { String(describing: type(of: $0)) }
+        return "page=\(fullscreenTab != nil ? 1 : 0) window=\(window.styleMask.contains(.fullScreen) ? 1 : 0) "
+            + "card=\(Int(webCard.frame.width))x\(Int(webCard.frame.height)) content=\(Int(content.bounds.width))x\(Int(content.bounds.height)) "
+            + "windows=\(visible.joined(separator: ","))"
+    }
+
+    /// Presses Esc in the window, through the app's event queue (so key monitors see it).
+    func smokePressEscape() {
+        guard let window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                                   charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) else { return }
+        window.makeKey()
+        NSApp.postEvent(e, atStart: false)
     }
 
     var smokeWindowMiniaturized: Bool { window?.isMiniaturized ?? false }

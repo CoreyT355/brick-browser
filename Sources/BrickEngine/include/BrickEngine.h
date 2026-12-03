@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// The user typed into a text field or editable element of the page (or one of its frames), so it may hold unsaved
 /// input. Sent at most once per page load and frame. Main thread.
 - (void)tabDidReceiveTypedInput:(BKTab *)tab;
+/// The page entered or left full screen (a video's full-screen button). The page then fills the tab's view; Brick
+/// makes that view fill the screen. Main thread.
+- (void)tab:(BKTab *)tab didChangeFullscreen:(BOOL)fullscreen;
 @end
 
 /// Content blocking with uBlock Origin's filtering engines (GPLv3), run in
@@ -171,6 +174,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// page sees real, trusted input events. Works while Brick is in the background (smoke tests). Fire and forget.
 - (void)insertTextAsUser:(NSString *)text;
 @property (nonatomic, readonly) BOOL isAudioMuted;
+/// Whether the page is in full screen (see -tab:didChangeFullscreen:).
+@property (nonatomic, readonly) BOOL isFullscreen;
+/// Takes the page out of full screen (Esc).
+- (void)exitFullscreen;
 /// Screenshot of the page via DevTools. `cssRect` is in CSS pixels from the viewport's top-left (a zero-size
 /// rect captures the visible viewport); `fullPage` ignores it and captures the whole document. The completion
 /// runs exactly once on the main thread: nil on error or after 10 s.

@@ -36,6 +36,8 @@ final class WindowSession: ObservableObject {
     var onPeek: ((String, UUID) -> Void)?
     /// The page reported unconsumed horizontal wheel movement (positive = back).
     var onOverscroll: ((BKTab, Double) -> Void)?
+    /// A shown page entered (true) or left full screen.
+    var onFullscreen: ((BKTab, Bool) -> Void)?
 
     /// A session for the first window restores the persisted selection; later windows start on
     /// `copying`'s space with nothing selected.
