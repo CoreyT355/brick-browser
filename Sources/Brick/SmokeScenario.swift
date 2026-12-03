@@ -700,7 +700,7 @@ enum SmokeScenario {
     }
 
     /// Which parts of the window move it (MainWindowController.dragArea), with the sidebar docked and collapsed: every
-    /// margin outside the page does, the page, the resize band at the window's edges, tab rows and the header's New
+    /// top margin outside the page does, the page, the resize margins along the side and bottom edges and the corners, tab rows and the header's New
     /// Folder spot do not, and the blank part of the space header starts a drag once the pointer moves.
     @MainActor private static func dragAreas(_ delegate: AppDelegate) {
         guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
@@ -717,13 +717,20 @@ enum SmokeScenario {
             guard let card = controller.smokeCardFrame else { ok = false; log("drag-areas \(mode): no card"); return }
             // Points halfway into each margin (the card frame is measured from the top, like fromTop).
             expect("\(mode) top margin", card.midX, card.minY / 2, "drag")
-            expect("\(mode) right margin", (card.maxX + size.width) / 2, card.midY, "drag")
-            expect("\(mode) bottom margin", card.midX, (card.maxY + size.height) / 2, "drag")
-            if mode == "collapsed" { expect("\(mode) left margin", card.minX / 2 + 1.5, card.midY, "drag") }
+            // The side and bottom margins are where macOS resizes (and shows its resize pointer): left to it.
+            expect("\(mode) right margin", (card.maxX + size.width) / 2, card.midY, "none")
+            expect("\(mode) bottom margin", card.midX, (card.maxY + size.height) / 2, "none")
+            if mode == "collapsed" { expect("\(mode) left margin", card.minX / 2 + 1.5, card.midY, "none") }
             expect("\(mode) page", card.midX, card.midY, "none")
             expect("\(mode) right edge", size.width - 1, card.midY, "none")
+            expect("\(mode) right edge 5pt in", size.width - 5, card.midY, "none")
             expect("\(mode) bottom edge", card.midX, size.height - 1, "none")
+            expect("\(mode) bottom edge 5pt in", card.midX, size.height - 5, "none")
             expect("\(mode) left edge", 1, card.midY, "none")
+            expect("\(mode) top edge", card.midX, 1, "none")
+            expect("\(mode) top-right corner", size.width - 12, 6, "none")
+            expect("\(mode) bottom-right corner", size.width - 12, size.height - 12, "none")
+            expect("\(mode) top bar beside the corner", size.width - 40, 6, "drag")
         }
         if !controller.smokeSidebarVisible { controller.smokeToggleSidebar() }
         openAndWait(target, "https://example.com/") { _, _ in

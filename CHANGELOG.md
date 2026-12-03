@@ -15,6 +15,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ### Fixed
 - Swiping with two fingers to go back or forward now changes the page as soon as you lift your fingers. Before, it
   waited until the scrolling had coasted to a stop, which could take a second or more.
+- Dragging the window's edges or corners now always resizes the window. Before, a drag just inside an edge could
+  move the window instead, even though the resize pointer was showing.
 
 ## Build 154 — 0.2.4 — 2026-12-03
 

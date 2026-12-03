@@ -718,14 +718,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Thin band along the left, right and bottom window edges that stays with macOS for resizing.
-    static let resizeBand: CGFloat = 3
+    /// Bands along the window's edges that stay with macOS for resizing. macOS resizes from about 5 pt inside the left,
+    /// right and bottom edges (further at the corners) and shows its resize pointer there; a drag taken there moved
+    /// the window instead. So the whole margin beside the page on those edges (8 pt) is left to resizing, as are a
+    /// thin band along the top and a square at each corner.
+    static let resizeBand: CGFloat = 8
+    static let topResizeBand: CGFloat = 3
+    static let resizeCorner: CGFloat = 16
 
     func dragArea(at point: NSPoint) -> DragArea {
         guard let window, !window.styleMask.contains(.fullScreen) else { return .none }
         let width = root.bounds.width
         let fromTop = root.bounds.height - point.y
         if point.x < Self.resizeBand || point.x > width - Self.resizeBand || point.y < Self.resizeBand { return .none }
+        if fromTop < Self.topResizeBand { return .none }
+        let nearSide = point.x < Self.resizeCorner || point.x > width - Self.resizeCorner
+        if nearSide && (point.y < Self.resizeCorner || fromTop < Self.resizeCorner) { return .none }
         let progress = root.sidebarProgress
         // The edge panel floats over the page while it is revealed: leave everything to it.
         if progress == 0 && root.revealProgress > 0 { return .none }
