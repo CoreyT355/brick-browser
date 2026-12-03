@@ -129,7 +129,7 @@ SCENARIO="${1:?usage: scripts/smoke.sh <scenario|all> [data-dir]}"
 
 if [ "$SCENARIO" = "all" ]; then
   failed=0
-  for s in basic focus overlays split peek peek-esc little extensions extension-popup collapsed fullscreen swipe space-swipe memory-saver viewport drag-areas; do
+  for s in basic focus overlays split peek peek-esc little extensions extension-popup collapsed fullscreen swipe swipe-timing space-swipe memory-saver viewport drag-areas; do
     echo "== $s"
     run_scenario "$s" >/tmp/smoke-all.out 2>&1 || { failed=1; echo "FAIL $s"; cat /tmp/smoke-all.out; }
   done

@@ -12,6 +12,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Fixed
+- Swiping with two fingers to go back or forward now changes the page as soon as you lift your fingers. Before, it
+  waited until the scrolling had coasted to a stop, which could take a second or more.
+
 ## Build 154 — 0.2.4 — 2026-12-03
 
 ### Fixed

@@ -350,10 +350,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var overscroll = OverscrollTracker()
     private var overscrollTimer: Timer?
+    /// Where the trackpad gesture behind the page's overscroll reports is. Devices without scroll phases (a mouse
+    /// wheel) stay `.unknown` and fall back to deciding once the reports stop.
+    private enum SwipePhase { case unknown, fingersDown, lifted, settled }
+    private var swipePhase = SwipePhase.unknown
     private let swipeIndicator = SwipeIndicator()
 
     #if BRICK_SMOKE
     private(set) var smokeOverscrollReports = 0
+    var smokeScrollEvents: [String] = []
     #endif
 
     private func handleOverscroll(_ tab: BKTab, _ deltaX: Double) {
@@ -363,17 +368,57 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard tab === shownTab, let id = session.selectedItemID, let live = store.live[id] else { return }
         let wantsBack = deltaX > 0
         if (wantsBack && !live.canGoBack) || (!wantsBack && !live.canGoForward) { return }
+        // The momentum that coasts on after the fingers lift belongs to a gesture already decided.
+        if swipePhase == .settled { return }
         overscroll.add(deltaX: deltaX, now: CACurrentMediaTime())
         swipeIndicator.update(progress: overscroll.progress, back: overscroll.signedTotal >= 0, in: root.webCard?.frame ?? .zero)
+        // A trackpad gesture is decided when the fingers lift (noteSwipePhase); otherwise once the reports stop.
+        guard swipePhase == .unknown else { return }
         overscrollTimer?.invalidate()
         overscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            switch self.overscroll.end() {
-            case .back: self.shownTab?.goBack()
-            case .forward: self.shownTab?.goForward()
-            case .none: break
+            self?.finishSwipe()
+        }
+    }
+
+    /// Goes back or forward if the gesture went far enough, and hides the indicator.
+    private func finishSwipe() {
+        overscrollTimer?.invalidate()
+        switch overscroll.end() {
+        case .back: shownTab?.goBack()
+        case .forward: shownTab?.goForward()
+        case .none: break
+        }
+        swipeIndicator.hide()
+    }
+
+    /// Follows the trackpad's scroll phases for back/forward swipes: navigation happens as the fingers lift, not after
+    /// the momentum that follows has died out (the page keeps reporting it, so waiting for quiet lagged by up to a
+    /// second).
+    private func noteSwipePhase(_ event: NSEvent) {
+        guard event.type == .scrollWheel, let window else { return }
+        #if BRICK_SMOKE
+        smokeScrollEvents.append("\(event.window.map { String(describing: type(of: $0)) } ?? "nil"):\(event.phase.rawValue)/\(event.momentumPhase.rawValue)")
+        #endif
+        var owner = event.window
+        while let w = owner, w !== window { owner = w.parent }
+        guard owner === window else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            if swipePhase == .lifted { finishSwipe() }  // a new gesture before the last one was decided
+            overscrollTimer?.invalidate()
+            _ = overscroll.end()
+            swipeIndicator.hide()
+            swipePhase = .fingersDown
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled), swipePhase == .fingersDown {
+            // The page's last reports trail the event by a frame or two.
+            swipePhase = .lifted
+            overscrollTimer?.invalidate()
+            overscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                self.swipePhase = .settled
+                self.finishSwipe()
             }
-            self.swipeIndicator.hide()
+        } else if event.phase.isEmpty && event.momentumPhase.isEmpty {
+            swipePhase = .unknown  // a device without phases
         }
     }
 
@@ -716,6 +761,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Arc-style gestures. The monitor never swallows events, so page and sidebar scrolling are unaffected.
     private func installGestures() {
         gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.swipe, .scrollWheel]) { [weak self] event in
+            self?.noteSwipePhase(event)
             self?.handleGesture(event)
             return event
         }
@@ -1723,7 +1769,7 @@ extension MainWindowController {
 
     /// Posts a two-finger trackpad swipe at window x (dx < 0: fingers moving left, next space) through the app's event
     /// queue and gesture monitor; the window is whichever is under that point (main, page or overlay).
-    func smokeTrackpadSwipe(x: CGFloat, dx: Int32) {
+    func smokeTrackpadSwipe(x: CGFloat, dx: Int32, momentum: Int = 0) {
         guard let window, let content = window.contentView else { return }
         let screen = window.convertPoint(toScreen: NSPoint(x: x, y: content.bounds.height / 2))
         let primary = NSScreen.screens.first?.frame.height ?? 0
@@ -1737,14 +1783,20 @@ extension MainWindowController {
                   let ours = NSApp.window(withWindowNumber: n), !ours.ignoresMouseEvents else { continue }
             routed = n; break
         }
-        // phase: 1 began, 2 changed, 4 ended
-        for (i, phase) in [1, 2, 2, 2, 2, 4].enumerated() {
+        // phase: 1 began, 2 changed, 4 ended; then `momentum` events coasting on (momentum phase 1 begin, 2 continue,
+        // 3 end), as a trackpad sends after the fingers lift.
+        var steps: [(phase: Int64, momentum: Int64, dx: Int32)] = [(1, 0, dx), (2, 0, dx), (2, 0, dx), (2, 0, dx), (2, 0, dx), (4, 0, 0)]
+        for m in 0..<momentum {
+            steps.append((0, m == 0 ? 1 : (m == momentum - 1 ? 3 : 2), m == momentum - 1 ? 0 : max(1, dx / 2)))
+        }
+        for (i, step) in steps.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.02) {
                 guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                                      wheel1: 0, wheel2: phase == 4 ? 0 : dx, wheel3: 0) else { return }
+                                      wheel1: 0, wheel2: step.dx, wheel3: 0) else { return }
                 e.location = cgPoint
                 e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-                e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+                e.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
+                e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: step.momentum)
                 e.setIntegerValueField(CGEventField(rawValue: 51)!, value: Int64(routed))  // the window it is delivered to
                 if let ns = NSEvent(cgEvent: e) { NSApp.postEvent(ns, atStart: false) }
             }

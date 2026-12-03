@@ -31,6 +31,7 @@ enum SmokeScenario {
             case "collapsed": collapsed(delegate)
             case "fullscreen": fullscreen(delegate)
             case "swipe": swipe(delegate)
+            case "swipe-timing": swipeTiming(delegate)
             case "space-swipe": spaceSwipe(delegate)
             case "memory": memory(delegate)
             case "memory-saver": memorySaver(delegate)
@@ -472,6 +473,44 @@ enum SmokeScenario {
                     if url == "https://example.com/" { log("done") } else { log("swipe did not go back") }
                     finish()
                 }
+            }
+        }
+    }
+
+    /// Back swipe with real trackpad phases and a second of momentum after the fingers lift: the page must go back
+    /// soon after the lift, not once the momentum has died out (it used to lag by the whole coast).
+    @MainActor private static func swipeTiming(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController else {
+            log("no main window"); finish(); return
+        }
+        openAndWait(target, "https://example.com/") { id, tab in
+            target.session.navigateSelected(to: "https://example.org/")
+            after(3.0) {
+                controller.smokeFocusPage()
+                let x = target.window.contentView!.bounds.width * 0.6
+                // Brick sees the trackpad's phases (fingers lift at 0.1 s, momentum until 1.3 s); Chromium ignores
+                // posted scroll events, so the page's side (wheel events for the whole coast) is dispatched in it.
+                tab.evaluate(withUserGesture: """
+                    for (let i = 0; i < 65; i++) setTimeout(() => document.body.dispatchEvent(
+                      new WheelEvent('wheel', {deltaX: -40, deltaY: 0, bubbles: true})), i * 20);
+                    """)
+                controller.smokeTrackpadSwipe(x: x, dx: 60, momentum: 60)
+                let lift = CACurrentMediaTime() + 0.1
+                @MainActor func poll(_ n: Int) {
+                    let url = target.store.live[id]?.url ?? "-"
+                    if url == "https://example.com/" {
+                        let ms = Int((CACurrentMediaTime() - lift) * 1000)
+                        log("went back \(ms) ms after the fingers lifted (reports=\(controller.smokeOverscrollReports))")
+                        log(ms < 500 ? "done" : "swipe lagged")
+                        finish()
+                    } else if n > 150 {
+                        log("scroll events seen: \(controller.smokeScrollEvents.prefix(8).joined(separator: " ")) … \(controller.smokeScrollEvents.count)")
+                        log("swipe did not go back (reports=\(controller.smokeOverscrollReports))"); finish()
+                    } else {
+                        after(0.02) { poll(n + 1) }
+                    }
+                }
+                poll(0)
             }
         }
     }
