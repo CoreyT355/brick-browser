@@ -48,6 +48,13 @@ final class BrickSettings: ObservableObject {
         didSet { defaults.set(sidebarSide.rawValue, forKey: "settings.sidebarSide") }
     }
 
+    /// The docked sidebar's width in points, set by dragging its inner edge.
+    static let defaultSidebarWidth: Double = 250
+    static let sidebarWidthRange: ClosedRange<Double> = 200...420
+    @Published var sidebarWidth: Double {
+        didSet { defaults.set(sidebarWidth, forKey: "settings.sidebarWidth") }
+    }
+
     /// Show pinned extensions' buttons next to the address in the sidebar. Applies to tabs opened after the change.
     @Published var showExtensionsToolbar: Bool {
         didSet {
@@ -64,6 +71,8 @@ final class BrickSettings: ObservableObject {
         customSearchURL = defaults.string(forKey: "settings.customSearchURL") ?? ""
         let hours = defaults.object(forKey: "settings.archiveAfterHours") as? Int ?? 12
         sidebarSide = defaults.string(forKey: "settings.sidebarSide").flatMap(SidebarSide.init(rawValue:)) ?? .left
+        let width = defaults.object(forKey: "settings.sidebarWidth") as? Double ?? Self.defaultSidebarWidth
+        sidebarWidth = min(Self.sidebarWidthRange.upperBound, max(Self.sidebarWidthRange.lowerBound, width))
         airTrafficRules = defaults.data(forKey: "settings.airTrafficRules").flatMap { try? JSONDecoder().decode([AirTrafficRule].self, from: $0) } ?? []
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true

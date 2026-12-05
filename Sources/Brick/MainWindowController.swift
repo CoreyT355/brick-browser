@@ -38,7 +38,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var paneResizeObserver: Any?
     private let findModel = FindBarModel()
     private var findHost: NSHostingView<FindBarView>!
-    private var edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
+    private var edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: BrickSettings.shared.sidebarWidth)
     private var revealHideTimer: Timer?
     private var revealPollTimer: Timer?
     #if BRICK_SMOKE
@@ -53,6 +53,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var fullscreenEscMonitor: Any?
     private var menuTracking = false
     private var sideSubscription: AnyCancellable?
+    private var widthSubscription: AnyCancellable?
     private var spaceChangeSubscription: AnyCancellable?
     private var menuBeginObserver: AnyCancellable?
     private var menuEndObserver: AnyCancellable?
@@ -257,6 +258,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         sideSubscription = BrickSettings.shared.$sidebarSide.dropFirst().removeDuplicates().sink { [weak self] side in
             DispatchQueue.main.async { self?.root.setSide(side, animated: true) }
         }
+        // Dragging the sidebar's edge in one window resizes it in every window.
+        root.sidebarWidth = CGFloat(BrickSettings.shared.sidebarWidth)
+        widthSubscription = BrickSettings.shared.$sidebarWidth.dropFirst().removeDuplicates().sink { [weak self] width in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.root.sidebarWidth = CGFloat(width)
+                self.edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: width)
+            }
+        }
+        let handle = SidebarResizeHandle()
+        handle.side = { [weak self] in self?.root.side ?? .left }
+        handle.currentWidth = { [weak self] in self?.root.sidebarWidth ?? CGFloat(BrickSettings.defaultSidebarWidth) }
+        handle.onResize = { [weak self] width in self?.root.sidebarWidth = width }
+        handle.onResizeEnd = { width in BrickSettings.shared.sidebarWidth = Double(width) }
+        root.resizeHandle = handle
 
         root.addSubview(root.background!)
         root.addSubview(root.sidebar!)
@@ -728,6 +744,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func dragArea(at point: NSPoint) -> DragArea {
         guard let window, !window.styleMask.contains(.fullScreen) else { return .none }
+        // The sidebar's resize strip handles its own drags.
+        if let handle = root.resizeHandle, !handle.isHidden, handle.frame.contains(root.convert(point, from: nil)) { return .none }
         let width = root.bounds.width
         let fromTop = root.bounds.height - point.y
         if point.x < Self.resizeBand || point.x > width - Self.resizeBand || point.y < Self.resizeBand { return .none }
@@ -901,7 +919,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func toggleSidebar() {
-        edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: 250)
+        edgeReveal = EdgeReveal(edgeWidth: 10, panelWidth: Double(root.sidebarWidth))
         revealHideTimer?.invalidate()
         revealPollTimer?.invalidate()
         revealPollTimer = nil
@@ -939,7 +957,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // leftMouseDown: if panel is revealed and click x is within panel area, suppress reveal
         mouseDownEdge = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self else { return event }
-            let sidebarWidth: CGFloat = 250
+            let sidebarWidth = self.root.sidebarWidth
             if Self.gestureDebug, self.edgeReveal.isRevealed {
                 let source = event.window.map { w -> String in
                     if w === self.window { return "main" }
@@ -1348,8 +1366,12 @@ final class RootView: NSView {
         startAnimating()
     }
 
-    let sidebarWidth: CGFloat = 250
+    var sidebarWidth = CGFloat(BrickSettings.defaultSidebarWidth) { didSet { if sidebarWidth != oldValue { needsLayout = true } } }
     let inset: CGFloat = 8
+    /// The strip along the docked sidebar's inner edge that resizes it.
+    var resizeHandle: SidebarResizeHandle? {
+        didSet { oldValue?.removeFromSuperview(); if let resizeHandle { addSubview(resizeHandle) } }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -1474,6 +1496,22 @@ final class RootView: NSView {
             let width = min(360, card.frame.width - 16)
             find.frame = NSRect(x: card.frame.maxX - width - 12, y: card.frame.minY + 10, width: width, height: 40)
         }
+        layoutResizeHandle(sidebarFrame: frames(progress: p).sidebar,
+                           docked: p == 1 && rp == 0 && !pinningFromReveal && !pageFullscreen && sideBlend >= 1)
+    }
+
+    /// Mostly inside the sidebar (the page's own edge and scroll bar stay the page's), below the toolbar row, and
+    /// always on top so the page's view can't take its clicks.
+    private func layoutResizeHandle(sidebarFrame: CGRect, docked: Bool) {
+        guard let handle = resizeHandle else { return }
+        handle.isHidden = !docked
+        guard docked else { return }
+        let inside: CGFloat = 5, outside: CGFloat = 2
+        let x = side == .left ? sidebarFrame.maxX - inside : sidebarFrame.minX - outside
+        let top = chromeHeight + 8
+        let frame = NSRect(x: x, y: top, width: inside + outside, height: max(0, bounds.height - top))
+        if handle.frame != frame { handle.frame = frame; window?.invalidateCursorRects(for: handle) }
+        if subviews.last !== handle { addSubview(handle, positioned: .above, relativeTo: nil) }
     }
 
     /// The revealed floating panel (sidebar, its background and stand-in lights) lives in the overlay window so it is

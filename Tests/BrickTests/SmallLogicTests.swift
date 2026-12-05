@@ -194,6 +194,13 @@ final class URLLogicTests: XCTestCase {
 }
 
 final class MiscLogicTests: XCTestCase {
+    func testSidebarResizeWidth() {
+        XCTAssertEqual(SidebarResizeHandle.width(startWidth: 250, startX: 250, x: 300, side: .left), 300)
+        XCTAssertEqual(SidebarResizeHandle.width(startWidth: 250, startX: 900, x: 850, side: .right), 300, "right side grows leftwards")
+        XCTAssertEqual(SidebarResizeHandle.width(startWidth: 250, startX: 250, x: 0, side: .left), 200, "clamped to the minimum")
+        XCTAssertEqual(SidebarResizeHandle.width(startWidth: 250, startX: 250, x: 900, side: .left), 420, "clamped to the maximum")
+    }
+
     func testHistoryMerge() {
         var h = HistoryIndex()
         let old = Date(timeIntervalSince1970: 1_000_000)
