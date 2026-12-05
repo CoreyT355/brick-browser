@@ -3,6 +3,7 @@ import BrickEngine
 
 #if DEBUG
 SidebarSnapshots.runIfRequested()  // --snapshot-sidebar=<dir>: render and exit
+ImportSnapshots.runIfRequested()  // --snapshot-import=<dir>: render and exit
 #endif
 
 // 1. Set up Chromium's command line. Chromium Framework is weakly linked (see Package.swift): check it loaded.
