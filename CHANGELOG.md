@@ -12,6 +12,14 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Added
+- Importing from Arc now brings each space's icon and colours, pinned split views, and Arc's browsing history (an
+  option in the Import window, on by default). Arc's files are only read, never changed.
+
+### Fixed
+- With many spaces, the sidebar no longer gets cut off at both edges. The space buttons at the bottom now scroll
+  sideways when they don't all fit.
+
 ## Build 158 — 0.2.5 — 2026-12-03
 
 ### Fixed

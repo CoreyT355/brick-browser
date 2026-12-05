@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "sidebar": {
+    "containers": [
+      {"global": {}},
+      {
+        "topAppsContainerIDs": [],
+        "spaces": [
+          "s-emoji",
+          {"id": "s-emoji", "title": "Rockets", "containerIDs": ["pinned", "p1", "unpinned", "u1"],
+           "customInfo": {"iconType": {"emoji_v2": "🚀", "emoji": 128640}, "windowTheme": {
+             "primaryColorPalette": {"midTone": {"red": 0.6, "green": 0.5, "blue": 0.7, "alpha": 1, "colorSpace": "extendedSRGB"}},
+             "background": {"single": {"_0": {"isVibrant": true, "style": {"color": {"_0": {"blendedSingleColor": {"_0": {
+               "color": {"red": 0.1, "green": 0.2, "blue": 1.2, "alpha": 1, "colorSpace": "extendedSRGB"}, "translucencyStyle": "light"}}}}}}}}}}},
+          "s-named",
+          {"id": "s-named", "title": "Servers", "containerIDs": ["pinned", "p2"],
+           "customInfo": {"iconType": {"icon": "server"}, "windowTheme": {
+             "background": {"single": {"_0": {"style": {"color": {"_0": {"blendedGradient": {"_0": {
+               "baseColors": [{"red": 1, "green": 0, "blue": 0, "alpha": 1}, {"red": 0, "green": 0, "blue": 1, "alpha": 1}],
+               "overlayColors": []}}}}}}}}}}},
+          "s-plain",
+          {"id": "s-plain", "title": "Plain", "containerIDs": ["pinned", "p3"], "customInfo": {"iconType": {"icon": "someNewArcIcon"}}}
+        ],
+        "items": [
+          "p1", {"id": "p1", "data": {"itemContainer": {}}, "childrenIds": ["split-a", "split-big", "split-one"]},
+          "split-a", {"id": "split-a", "parentID": "p1", "title": null, "childrenIds": ["t1", "t2"],
+            "data": {"splitView": {"layoutOrientation": "horizontal", "itemWidthFactors": ["t1", 0.7], "focusItemID": "t2"}}},
+          "t1", {"id": "t1", "parentID": "split-a", "title": "Left", "data": {"tab": {"savedURL": "https://left.example.com/", "savedTitle": "Left"}}, "childrenIds": []},
+          "t2", {"id": "t2", "parentID": "split-a", "title": "Right", "data": {"tab": {"savedURL": "https://right.example.com/", "savedTitle": "Right"}}, "childrenIds": []},
+          "split-big", {"id": "split-big", "parentID": "p1", "title": "Big", "childrenIds": ["b1", "b2", "b3", "b4", "b5"], "data": {"splitView": {}}},
+          "b1", {"id": "b1", "data": {"tab": {"savedURL": "https://b1.example.com/"}}, "childrenIds": []},
+          "b2", {"id": "b2", "data": {"tab": {"savedURL": "https://b2.example.com/"}}, "childrenIds": []},
+          "b3", {"id": "b3", "data": {"tab": {"savedURL": "https://b3.example.com/"}}, "childrenIds": []},
+          "b4", {"id": "b4", "data": {"tab": {"savedURL": "https://b4.example.com/"}}, "childrenIds": []},
+          "b5", {"id": "b5", "data": {"tab": {"savedURL": "https://b5.example.com/"}}, "childrenIds": []},
+          "split-one", {"id": "split-one", "parentID": "p1", "childrenIds": ["o1", "o-bad"], "data": {"splitView": {}}},
+          "o1", {"id": "o1", "title": "Only", "data": {"tab": {"savedURL": "https://only.example.com/", "savedTitle": "Only"}}, "childrenIds": []},
+          "o-bad", {"id": "o-bad", "data": {"tab": {"savedURL": "javascript:alert(1)"}}, "childrenIds": []},
+          "p2", {"id": "p2", "data": {"itemContainer": {}}, "childrenIds": ["t3"]},
+          "t3", {"id": "t3", "title": "Status", "data": {"tab": {"savedURL": "https://status.example.com/"}}, "childrenIds": []},
+          "p3", {"id": "p3", "data": {"itemContainer": {}}, "childrenIds": []}
+        ]
+      }
+    ]
+  }
+}

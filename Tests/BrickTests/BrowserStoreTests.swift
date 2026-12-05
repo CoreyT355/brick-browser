@@ -17,6 +17,37 @@ final class BrowserStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    func testArcImportKeepsIconsThemesAndSplits() throws {
+        let store = BrowserStore()
+        let spaces = try parseArcSidebar(SavedFilesTests.fixture("arc-sidebar-themes.json"))
+        let result = store.importSpaces(spaces)
+        XCTAssertEqual(result.imported, 9)
+        let rockets = try XCTUnwrap(store.state.spaces.first { $0.name == "Rockets" })
+        XCTAssertEqual(rockets.icon, "🚀")
+        XCTAssertEqual(rockets.theme, spaces[0].theme)
+        let split = try XCTUnwrap(rockets.pinned.first?.splitData)
+        XCTAssertEqual(split.children.map { $0.tabData?.savedURL }, ["https://left.example.com/", "https://right.example.com/"])
+        XCTAssertEqual(split.fractions[0], 0.7, accuracy: 0.0001)
+        XCTAssertEqual(split.fractions[1], 0.3, accuracy: 0.0001)
+        XCTAssertTrue(rockets.pinned[1].isFolder)
+        XCTAssertEqual(rockets.pinned[2].tabData?.savedURL, "https://only.example.com/")
+        let plain = try XCTUnwrap(store.state.spaces.first { $0.name == "Plain" })
+        XCTAssertTrue(SpaceTheme.presets.contains(plain.theme))
+        XCTAssertFalse(plain.icon.isEmpty)
+    }
+
+    func testImportedSplitDropsDuplicateTabs() {
+        let store = BrowserStore()
+        let split = ImportNode(title: "S", url: nil, children: [
+            ImportNode(title: "A", url: "https://a.example.com/", splitFraction: 0.5),
+            ImportNode(title: "A again", url: "https://a.example.com/"),
+        ], isSplit: true)
+        store.importSpaces([ImportedSpace(name: "Dupes", pinned: [split], favorites: [])])
+        let space = store.state.spaces.first { $0.name == "Dupes" }
+        XCTAssertEqual(space?.pinned.count, 1)
+        XCTAssertEqual(space?.pinned.first?.tabData?.savedURL, "https://a.example.com/", "one tab left: no split")
+    }
+
     func testFreshProfileStartsWithStarterLayout() {
         let store = BrowserStore()
         XCTAssertEqual(store.state.spaces.map(\.name), ["Personal", "Work"])

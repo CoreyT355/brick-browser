@@ -32,6 +32,17 @@ final class HistoryStore {
         scheduleSave()
     }
 
+    /// Merges imported history (http(s) only), keeps the newest 20,000 entries, and saves now. Returns the entries added.
+    @discardableResult
+    func importEntries(_ entries: [HistoryEntry]) -> Int {
+        let before = index.count
+        index.merge(entries.filter { $0.url.hasPrefix("http://") || $0.url.hasPrefix("https://") })
+        index.trim(to: Self.maxEntries)
+        dirty = true
+        flush()
+        return max(0, index.count - before)
+    }
+
     func search(_ query: String, limit: Int) -> [HistoryEntry] {
         index.search(query, limit: limit, now: Date())
     }

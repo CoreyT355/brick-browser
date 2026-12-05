@@ -59,7 +59,10 @@ private struct PreviewNode: Identifiable {
         guard !excluded.contains(id) else { return nil }
         if node.url != nil { return node }
         let kept = children.compactMap { $0.filtered(excluding: excluded) }
-        return kept.isEmpty ? nil : ImportNode(title: node.title, url: nil, children: kept)
+        guard !kept.isEmpty else { return nil }
+        var copy = node
+        copy.children = kept
+        return copy
     }
 }
 
@@ -78,6 +81,8 @@ private struct ImportView: View {
     @State private var asNewSpace = false
     @State private var message: String?
     @State private var error: String?
+    @State private var historyFiles: [URL] = []
+    @State private var importHistory = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -116,7 +121,8 @@ private struct ImportView: View {
                         if on { excluded.remove(item.id) } else { excluded.insert(item.id) }
                     })) {
                         HStack {
-                            Image(systemName: item.node.url == nil ? "folder" : "globe").foregroundStyle(.secondary)
+                            Image(systemName: item.node.url != nil ? "globe" : item.node.isSplit ? "rectangle.split.2x1" : "folder")
+                                .foregroundStyle(.secondary)
                             Text(item.node.title).lineLimit(1)
                         }
                     }
@@ -129,11 +135,14 @@ private struct ImportView: View {
                 }
                 .pickerStyle(.radioGroup)
             } else {
-                Text("Each Arc space becomes a new space. Favorites are added to your favorites.")
+                Text("Each Arc space becomes a new space with its icon and colours. Favorites are added to your favorites.")
                     .font(.caption).foregroundStyle(.secondary)
+                if !historyFiles.isEmpty {
+                    Toggle("Also import Arc's browsing history", isOn: $importHistory)
+                }
             }
             HStack {
-                Button("Back") { loaded = nil; message = nil; error = nil }
+                Button("Back") { loaded = nil; message = nil; error = nil; historyFiles = [] }
                 Spacer()
                 Button("Import", action: runImport).keyboardShortcut(.defaultAction)
             }
@@ -156,8 +165,9 @@ private struct ImportView: View {
             if isArc {
                 let spaces = try parseArcSidebar(data)
                 loaded = .arc(spaces)
+                historyFiles = arcHistoryFiles(besideSidebar: url)
                 // Top level: one folder-like node per space (favorites shown as their own group).
-                var groups = spaces.map { ImportNode(title: $0.name, url: nil, children: $0.pinned) }
+                var groups = spaces.map { ImportNode(title: [$0.icon, $0.name].compactMap { $0 }.joined(separator: " "), url: nil, children: $0.pinned) }
                 if let favorites = spaces.first?.favorites, !favorites.isEmpty {
                     groups.append(ImportNode(title: "Favorites", url: nil, children: favorites))
                 }
@@ -190,8 +200,20 @@ private struct ImportView: View {
                 if chosen.isEmpty, let first = spaces.first { chosen.append(ImportedSpace(name: first.name, pinned: [], favorites: kept.children)) }
                 else { chosen[0].favorites = kept.children }
             }
-            guard !chosen.isEmpty else { message = "Nothing selected."; return }
-            message = store.importSpaces(chosen).message
+            let history = importHistory ? historyFiles : []
+            guard !chosen.isEmpty || !history.isEmpty else { message = "Nothing selected."; return }
+            var parts: [String] = []
+            if !chosen.isEmpty { parts.append(store.importSpaces(chosen).message) }
+            if !history.isEmpty {
+                do {
+                    let entries = try history.flatMap { try readChromiumHistory($0) }
+                    let added = HistoryStore.shared.importEntries(entries)
+                    parts.append("\(added) new history page\(added == 1 ? "" : "s")")
+                } catch {
+                    self.error = "History: \(error.localizedDescription)"
+                }
+            }
+            message = parts.joined(separator: "; ")
         case .bookmarks(let name, _):
             let nodes = tree.compactMap { $0.filtered(excluding: excluded) }
             guard !nodes.isEmpty else { message = "Nothing selected."; return }

@@ -296,29 +296,42 @@ struct SidebarView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             IconButton("archivebox") { (NSApp.delegate as? AppDelegate)?.showLibrary(.archive) }
-            Spacer()
-            ForEach(store.isPrivate ? [] : Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
-                let active = s.id == space.id
-                Button { session.selectSpace(at: i) } label: {
-                    Text(s.icon)
-                        .font(.system(size: 13))
-                        .opacity(active ? 1 : 0.75)
-                        .frame(width: 24, height: 24)
-                        .background(active ? palette.tileFill : .clear, in: Circle())
-                        .overlay(alignment: .bottomTrailing) {
-                            if s.profileID != nil {
-                                Circle().fill(palette.primary.opacity(0.8)).frame(width: 6, height: 6)
-                            }
-                        }
+            // Too many spaces to fit: the icons scroll sideways instead of widening (and clipping) the whole sidebar.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { Spacer(minLength: 0); spaceButtons; Spacer(minLength: 0) }
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) { spaceButtons }.padding(.horizontal, 2)
+                    }
+                    .onAppear { proxy.scrollTo(space.id, anchor: .center) }
+                    .onChange(of: space.id) { _, id in withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
-                .buttonStyle(.plain)
-                .hoverHighlight(radius: 12)
-                .help("\(s.name)  ⌃\(i + 1)")
-                .contextMenu { spaceMenu(s.id) }
-                .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
             }
-            Spacer()
+            .frame(maxWidth: .infinity)
             if !store.isPrivate { IconButton("plus") { session.newSpace() } }
+        }
+    }
+
+    private var spaceButtons: some View {
+        ForEach(store.isPrivate ? [] : Array(store.state.spaces.enumerated()), id: \.element.id) { i, s in
+            let active = s.id == space.id
+            Button { session.selectSpace(at: i) } label: {
+                Text(s.icon)
+                    .font(.system(size: 13))
+                    .opacity(active ? 1 : 0.75)
+                    .frame(width: 24, height: 24)
+                    .background(active ? palette.tileFill : .clear, in: Circle())
+                    .overlay(alignment: .bottomTrailing) {
+                        if s.profileID != nil {
+                            Circle().fill(palette.primary.opacity(0.8)).frame(width: 6, height: 6)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .hoverHighlight(radius: 12)
+            .help("\(s.name)  ⌃\(i + 1)")
+            .contextMenu { spaceMenu(s.id) }
+            .dropDestination(for: String.self) { ids, _ in drop(ids, to: .today(s.id), index: 0); return true }
         }
     }
 

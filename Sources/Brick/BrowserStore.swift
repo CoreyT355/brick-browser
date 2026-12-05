@@ -477,12 +477,29 @@ final class BrowserStore: NSObject, ObservableObject {
                 } else {
                     result.skippedDuplicates += 1
                 }
+            } else if node.isSplit {
+                items.append(contentsOf: splitItems(from: node, seen: &seen, result: &result))
             } else {
                 let children = sidebarItems(from: node.children, seen: &seen, result: &result)
                 if !children.isEmpty { items.append(.folder(node.title, children: children)) }
             }
         }
         return items
+    }
+
+    /// An imported split: a split row when two or more of its tabs are new, else its one new tab (or nothing).
+    private func splitItems(from node: ImportNode, seen: inout Set<String>, result: inout ImportResult) -> [SidebarItem] {
+        let fresh = node.children.filter { $0.url != nil }.prefix(4)
+        let tabs = sidebarItems(from: Array(fresh), seen: &seen, result: &result)
+        guard tabs.count >= 2 else { return tabs }
+        let kept = fresh.filter { child in tabs.contains { $0.tabData?.savedURL == child.url } }
+        let known = kept.compactMap(\.splitFraction).reduce(0, +)
+        let missing = kept.filter { $0.splitFraction == nil }.count
+        let share = missing > 0 && known < 1 ? (1 - known) / Double(missing) : 0
+        var fractions = kept.map { $0.splitFraction ?? share }
+        let total = fractions.reduce(0, +)
+        fractions = fractions.count == tabs.count && total > 0 && fractions.allSatisfy({ $0 > 0.05 }) ? fractions.map { $0 / total } : Array(repeating: 1 / Double(tabs.count), count: tabs.count)
+        return [SidebarItem(title: tabs.map(\.title).joined(separator: " | "), kind: .split(SplitData(children: tabs, fractions: fractions)))]
     }
 
     /// Arc import: one new space per Arc space (pinned tree), favorites added to the global favorites.
@@ -493,8 +510,9 @@ final class BrowserStore: NSObject, ObservableObject {
         for imported in spaces {
             var seen = Set<String>()
             let pinned = sidebarItems(from: imported.pinned, seen: &seen, result: &result)
-            let theme = SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
-            state.spaces.append(Space(name: imported.name, icon: icons[state.spaces.count % icons.count], theme: theme, pinned: pinned))
+            let theme = imported.theme ?? SpaceTheme.presets[state.spaces.count % SpaceTheme.presets.count]
+            let icon = imported.icon ?? icons[state.spaces.count % icons.count]
+            state.spaces.append(Space(name: imported.name, icon: icon, theme: theme, pinned: pinned))
             let favorites = sidebarItems(from: imported.favorites, seen: &seenFavorites, result: &result)
             state.favorites.append(contentsOf: favorites)
         }

@@ -111,6 +111,25 @@ final class ImportParserTests: XCTestCase {
         XCTAssertThrowsError(try parseArcSidebar(Data("{}".utf8)))
     }
 
+    func testArcSidebarIconsThemesAndSplits() throws {
+        let spaces = try parseArcSidebar(SavedFilesTests.fixture("arc-sidebar-themes.json"))
+        XCTAssertEqual(spaces.map(\.name), ["Rockets", "Servers", "Plain"])
+        XCTAssertEqual(spaces.map(\.icon), ["🚀", "🖥", nil], "unknown Arc icon names fall back to Brick's choice")
+        XCTAssertEqual(spaces[0].theme, SpaceTheme(top: RGB(r: 0.6, g: 0.5, b: 0.7), bottom: RGB(r: 0.1, g: 0.2, b: 1)),
+                       "single colour under its mid tone, clamped to 0...1")
+        XCTAssertEqual(spaces[1].theme, SpaceTheme(top: RGB(r: 1, g: 0, b: 0), bottom: RGB(r: 0, g: 0, b: 1)))
+        XCTAssertNil(spaces[2].theme)
+
+        let pinned = spaces[0].pinned
+        XCTAssertEqual(pinned.count, 3)
+        XCTAssertTrue(pinned[0].isSplit)
+        XCTAssertEqual(pinned[0].children.map(\.title), ["Left", "Right"])
+        XCTAssertEqual(pinned[0].children.map(\.splitFraction), [0.7, nil])
+        XCTAssertFalse(pinned[1].isSplit, "more than four tabs becomes a folder")
+        XCTAssertEqual(pinned[1].children.count, 5)
+        XCTAssertEqual(pinned[2].url, "https://only.example.com/", "a split with one usable tab is just that tab")
+    }
+
     private func flatten(_ nodes: [ImportNode]) -> [String] {
         nodes.flatMap { $0.url.map { [$0] } ?? flatten($0.children) }
     }

@@ -27,6 +27,21 @@ struct HistoryIndex: Codable {
         entries[k] = entry
     }
 
+    /// Adds imported entries: visit counts add up, the later visit wins, and an existing title is kept.
+    mutating func merge(_ imported: [HistoryEntry]) {
+        for item in imported {
+            let k = Self.key(item.url)
+            guard var entry = entries[k] else {
+                entries[k] = HistoryEntry(url: k, title: item.title, lastVisit: item.lastVisit, visitCount: max(1, item.visitCount))
+                continue
+            }
+            entry.visitCount += max(1, item.visitCount)
+            entry.lastVisit = max(entry.lastVisit, item.lastVisit)
+            if entry.title.isEmpty { entry.title = item.title }
+            entries[k] = entry
+        }
+    }
+
     mutating func updateTitle(url: String, title: String) {
         guard !title.isEmpty, var entry = entries[Self.key(url)] else { return }
         entry.title = title

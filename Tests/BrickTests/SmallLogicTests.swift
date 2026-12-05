@@ -1,5 +1,6 @@
 import CoreGraphics
 import XCTest
+import SQLite3
 @testable import Brick
 
 // Brick's small, self-contained logic (no windows, no Chromium).
@@ -193,6 +194,53 @@ final class URLLogicTests: XCTestCase {
 }
 
 final class MiscLogicTests: XCTestCase {
+    func testHistoryMerge() {
+        var h = HistoryIndex()
+        let old = Date(timeIntervalSince1970: 1_000_000)
+        let new = Date(timeIntervalSince1970: 2_000_000)
+        h.recordVisit(url: "https://a.example.com/#x", title: "Mine", at: old)
+        h.merge([HistoryEntry(url: "https://a.example.com/", title: "Theirs", lastVisit: new, visitCount: 3),
+                 HistoryEntry(url: "https://b.example.com/", title: "B", lastVisit: old, visitCount: 0)])
+        XCTAssertEqual(h.count, 2)
+        let a = h.search("a.example", limit: 5, now: new).first
+        XCTAssertEqual(a?.title, "Mine", "an existing title is kept")
+        XCTAssertEqual(a?.visitCount, 4)
+        XCTAssertEqual(a?.lastVisit, new)
+        XCTAssertEqual(h.search("b.example", limit: 5, now: new).first?.visitCount, 1)
+    }
+
+    func testReadChromiumHistory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("BrickHistory-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("History")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+        // 13_000_000_000_000_000 µs after 1601 = 1_355_526_400 s after 1970.
+        let sql = """
+        CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER,
+                          last_visit_time INTEGER, hidden INTEGER);
+        INSERT INTO urls(url, title, visit_count, last_visit_time, hidden) VALUES
+          ('https://new.example.com/', 'New', 5, 13000000000000000, 0),
+          ('https://old.example.com/', NULL, 0, 12000000000000000, 0),
+          ('chrome://settings/', 'Settings', 9, 13100000000000000, 0),
+          ('https://hidden.example.com/', 'Hidden', 1, 13200000000000000, 1),
+          ('https://never.example.com/', 'Never', 1, 0, 0);
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let entries = try readChromiumHistory(file)
+        XCTAssertEqual(entries.map(\.url), ["https://new.example.com/", "https://old.example.com/"])
+        XCTAssertEqual(entries[0].title, "New")
+        XCTAssertEqual(entries[0].visitCount, 5)
+        XCTAssertEqual(entries[0].lastVisit.timeIntervalSince1970, 1_355_526_400, accuracy: 1)
+        XCTAssertEqual(entries[1].title, "")
+        XCTAssertEqual(entries[1].visitCount, 1)
+        XCTAssertEqual(try readChromiumHistory(file, limit: 1).count, 1)
+        XCTAssertThrowsError(try readChromiumHistory(dir.appendingPathComponent("missing")))
+    }
+
     func testHistoryIndex() {
         var h = HistoryIndex()
         let now = Date()
