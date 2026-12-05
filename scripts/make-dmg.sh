@@ -31,7 +31,7 @@ BG="$(mktemp -d)/dmg-background"
 run rm -f "$DMG"
 run swift "$ROOT/scripts/make-dmg-background.swift" "$BG"
 run "$DMGBUILD" -s "$ROOT/scripts/dmg-settings.py" -D app="$APP" -D background="$BG/background.png" \
-  -D icon="$ROOT/Resources/Brand/AppIcon.icns" Brick "$DMG"
+  -D icon="$ROOT/Resources/Brand/DiskIcon.icns" Brick "$DMG"
 run rm -rf "$(dirname "$BG")"
 
 IDENTITY="${BRICK_SIGN_IDENTITY:-}"

@@ -15,6 +15,11 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ### Added
 - Importing from Arc now brings each space's icon and colours, pinned split views, and Arc's browsing history (an
   option in the Import window, on by default). Arc's files are only read, never changed.
+- A new Import window: pick a browser from cards with its own icon, preview Arc spaces with their colours and a
+  live count of what will come in, and see a summary of everything added when it's done.
+- The installer disk image has its own icon: a drive with Brick on the front.
+- The sidebar can be resized: drag its inner edge (200–420 points wide). Double-click the edge to go back to the
+  standard width. Every window uses the same width, and Brick remembers it.
 
 ### Fixed
 - With many spaces, the sidebar no longer gets cut off at both edges. The space buttons at the bottom now scroll

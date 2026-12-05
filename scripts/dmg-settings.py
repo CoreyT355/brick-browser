@@ -1,6 +1,6 @@
 # dmgbuild settings for Brick.dmg (used by scripts/release.sh):
 #   dmgbuild -s scripts/dmg-settings.py -D app=build/Brick.app -D background=<dir>/background.png \
-#            -D icon=Resources/Brand/AppIcon.icns Brick build/Brick.dmg
+#            -D icon=Resources/Brand/DiskIcon.icns Brick build/Brick.dmg
 # The window shows Brick on the left, an arrow, and the Applications shortcut on the right. Keep the window
 # size and icon centers in sync with scripts/make-dmg-background.swift.
 import os.path
@@ -13,7 +13,7 @@ size = None  # computed from the contents
 
 files = [app]
 symlinks = {"Applications": "/Applications"}
-icon = defines.get("icon")  # noqa: F821  volume icon
+icon = defines.get("icon")  # noqa: F821  volume icon (scripts/make-dmg-icon.swift draws it)
 hide_extensions = [os.path.basename(app)]
 
 # background.png next to background@2x.png: dmgbuild combines them into a HiDPI background.
