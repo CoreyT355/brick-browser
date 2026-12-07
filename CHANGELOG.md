@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 164 — 0.2.6 — 2026-12-07
+
 ### Added
 - Importing from Arc now brings each space's icon and colours, pinned split views, and Arc's browsing history (an
   option in the Import window, on by default). Arc's files are only read, never changed.
