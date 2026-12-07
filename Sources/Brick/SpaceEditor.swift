@@ -1,93 +1,223 @@
 import AppKit
 import SwiftUI
 
-/// Edits a space's name, emoji and colours. Changes apply live; Cancel (or Escape) puts everything back,
-/// Done keeps it.
+/// The space editor: a window centered over the browser window (a popover closed itself as soon as the colour or
+/// emoji panel took focus, so picks from those panels went nowhere). Changes apply live; Cancel or Escape puts
+/// everything back, Done or closing the window keeps them.
+final class SpaceEditorWindowController: NSWindowController, NSWindowDelegate {
+    private static var shared: SpaceEditorWindowController?
+
+    /// Opens the editor for `spaceID` over `parent` (or the key window), replacing one already open.
+    static func show(store: BrowserStore, spaceID: UUID, over parent: NSWindow? = NSApp.keyWindow) {
+        shared?.window?.close()
+        let controller = SpaceEditorWindowController(store: store, spaceID: spaceID)
+        shared = controller
+        guard let window = controller.window else { return }
+        let host = parent.flatMap { $0 is NSPanel ? $0.parent : $0 } ?? parent
+        if let host {
+            let frame = host.frame
+            window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2,
+                                          y: frame.midY - window.frame.height / 2 + frame.height * 0.06))
+            host.addChildWindow(window, ordered: .above)
+        } else {
+            window.center()
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private init(store: BrowserStore, spaceID: UUID) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
+                            styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.title = "Edit Space"
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.hidesOnDeactivate = false
+        super.init(window: panel)
+        panel.delegate = self
+        let view = SpaceEditorView(store: store, spaceID: spaceID) { [weak panel] in panel?.close() }
+        panel.contentView = NSHostingView(rootView: view)
+        panel.setContentSize(panel.contentView!.fittingSize)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window, let parent = window.parent { parent.removeChildWindow(window) }
+        NSColorPanel.shared.orderOut(nil)
+        if Self.shared === self { Self.shared = nil }
+    }
+}
+
 struct SpaceEditorView: View {
     @ObservedObject var store: BrowserStore
     let spaceID: UUID
     let dismiss: () -> Void
     @State private var original: Space?
     @State private var name = ""
+    @State private var customIcon = ""
+    @FocusState private var customIconFocused: Bool
 
-    private static let emoji = [
-        "🏠", "💼", "📚", "🎮", "🎵", "🎬", "🛒", "✈️", "🍳", "💡",
-        "🔬", "🎨", "📰", "💬", "🧠", "🚀", "🌱", "🏋️", "🐶", "☕️",
-        "🔥", "⭐️", "❤️", "🌈", "🌙", "☀️", "⚡️", "🎯", "🧩", "🛠",
-        "📷", "🎧", "📈", "💰", "🏖", "🍕", "🧘", "🏀", "🎓", "🔒",
-        "🌍", "📝", "🧪", "🎁",
+    static let emoji = [
+        "🏠", "💼", "📚", "🎮", "🎵", "🎬", "🛒", "✈️", "🍳",
+        "💡", "🔬", "🎨", "📰", "💬", "🧠", "🚀", "🌱", "🏋️",
+        "🐶", "☕️", "🔥", "⭐️", "❤️", "🌈", "🌙", "☀️", "⚡️",
+        "🎯", "🧩", "🛠", "📷", "🎧", "📈", "💰", "🏖", "🍕",
+        "🧘", "🏀", "🎓", "🔒", "🌍", "📝", "🧪", "🎁", "🤖",
     ]
 
     private var space: Space? { store.state.spaces.first { $0.id == spaceID } }
+    private var theme: SpaceTheme { space?.theme ?? SpaceTheme.presets[0] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TextField("Space name", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: name) { _, new in
-                    let trimmed = new.trimmingCharacters(in: .whitespaces)
-                    if !trimmed.isEmpty { store.updateSpace(spaceID) { $0.name = trimmed } }
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            preview
 
-            Text("Icon").font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 4), count: 8), spacing: 4) {
-                ForEach(Self.emoji, id: \.self) { e in
-                    Button { setIcon(e) } label: {
-                        Text(e).font(.system(size: 17)).frame(width: 28, height: 28)
-                            .background(space?.icon == e ? Color.accentColor.opacity(0.3) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
+            section("Name") {
+                TextField("Space name", text: $name)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.6)))
+                    .onChange(of: name) { _, new in
+                        let trimmed = new.trimmingCharacters(in: .whitespaces)
+                        if !trimmed.isEmpty { store.updateSpace(spaceID) { $0.name = trimmed } }
                     }
-                    .buttonStyle(.plain)
-                }
-            }
-            HStack {
-                TextField("Icon", text: Binding(
-                    get: { space?.icon ?? "" },
-                    set: { new in if let first = new.last { setIcon(String(first)) } }))
-                    .frame(width: 60).textFieldStyle(.roundedBorder)
-                Button("More emoji…") { NSApp.orderFrontCharacterPalette(nil) }
             }
 
-            Text("Colors").font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                ForEach(Array(SpaceTheme.presets.enumerated()), id: \.offset) { i, theme in
-                    Button { store.updateSpace(spaceID) { $0.theme = theme } } label: {
-                        Circle()
-                            .fill(LinearGradient(colors: [theme.top.color, theme.bottom.color], startPoint: .top, endPoint: .bottom))
-                            .frame(width: 24, height: 24)
-                            .overlay(Circle().strokeBorder(space?.theme == theme ? Color.primary : .clear, lineWidth: 2))
+            section("Icon") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 9), spacing: 6) {
+                    ForEach(Self.emoji, id: \.self) { e in
+                        let selected = space?.icon == e
+                        Button { setIcon(e) } label: {
+                            Text(e).font(.system(size: 22))
+                                .frame(maxWidth: .infinity).frame(height: 38)
+                                .background(RoundedRectangle(cornerRadius: 8)
+                                    .fill(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.04)))
+                                .overlay(RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .help(SpaceTheme.names[i])
+                }
+                HStack(spacing: 8) {
+                    TextField("Any emoji", text: $customIcon)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 110)
+                        .focused($customIconFocused)
+                        .onChange(of: customIcon) { _, new in
+                            guard let last = new.last, last.isEmojiLike else { return }
+                            setIcon(String(last))
+                        }
+                    Button {
+                        customIcon = ""
+                        customIconFocused = true
+                        // The palette types into the focused field, so focus it first.
+                        DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                    } label: {
+                        Label("Emoji & Symbols…", systemImage: "face.smiling")
+                    }
+                    Spacer()
                 }
             }
-            HStack {
-                ColorPicker("Top", selection: colorBinding(\.top))
-                ColorPicker("Bottom", selection: colorBinding(\.bottom))
+
+            section("Colours") {
+                HStack(spacing: 10) {
+                    ForEach(Array(SpaceTheme.presets.enumerated()), id: \.offset) { i, preset in
+                        let selected = theme == preset
+                        Button { store.updateSpace(spaceID) { $0.theme = preset } } label: {
+                            VStack(spacing: 5) {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(LinearGradient(colors: [preset.top.color, preset.bottom.color],
+                                                         startPoint: .top, endPoint: .bottom))
+                                    .frame(height: 40)
+                                    .overlay(RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1),
+                                                      lineWidth: selected ? 2.5 : 1))
+                                    .overlay {
+                                        if selected {
+                                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
+                                                .foregroundStyle(SidebarPalette(theme: preset).lightInk ? .white : .black.opacity(0.7))
+                                        }
+                                    }
+                                Text(SpaceTheme.names[i]).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                HStack(spacing: 16) {
+                    ColorPicker("Top", selection: colorBinding(\.top), supportsOpacity: false)
+                    ColorPicker("Bottom", selection: colorBinding(\.bottom), supportsOpacity: false)
+                    Spacer()
+                    if !SpaceTheme.presets.contains(theme) {
+                        Text("Custom").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                }
             }
 
             if !store.state.profiles.isEmpty {
-                Picker("Profile", selection: Binding(
-                    get: { space?.profileID },
-                    set: { store.setSpaceProfile(spaceID, to: $0) })) {
-                    Text("Default").tag(UUID?.none)
-                    ForEach(store.state.profiles) { Text($0.name).tag(UUID?.some($0.id)) }
+                section("Profile") {
+                    Picker("", selection: Binding(
+                        get: { space?.profileID },
+                        set: { store.setSpaceProfile(spaceID, to: $0) })) {
+                        Text("Default").tag(UUID?.none)
+                        ForEach(store.state.profiles) { Text($0.name).tag(UUID?.some($0.id)) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 220, alignment: .leading)
                 }
             }
 
             HStack {
                 Spacer()
                 Button("Cancel") { revert(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
         }
-        .padding(16)
-        .frame(width: 300)
+        .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 20)
+        .frame(width: 460)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             original = space
             name = space?.name ?? ""
         }
         .onExitCommand { revert(); dismiss() }
+    }
+
+    /// The space as the sidebar will show it: its colours, its icon and name in the sidebar's own ink.
+    private var preview: some View {
+        let palette = SidebarPalette(theme: theme)
+        return HStack(spacing: 14) {
+            Text(space?.icon ?? "")
+                .font(.system(size: 38))
+                .frame(width: 64, height: 64)
+                .background(RoundedRectangle(cornerRadius: 16).fill(palette.tileFill))
+                .contentTransition(.identity)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(space?.name ?? "").font(.title2.weight(.semibold)).foregroundStyle(palette.primary).lineLimit(1)
+                Text("How it looks in the sidebar").font(.caption).foregroundStyle(palette.secondary)
+            }
+            Spacer()
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16)
+            .fill(LinearGradient(colors: [theme.top.color, theme.bottom.color], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.08)))
+        .animation(.easeInOut(duration: 0.25), value: theme)
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            content()
+        }
     }
 
     private func setIcon(_ icon: String) {
@@ -110,5 +240,12 @@ struct SpaceEditorView: View {
                 let rgb = RGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
                 store.updateSpace(spaceID) { $0.theme[keyPath: keyPath] = rgb }
             })
+    }
+}
+
+private extension Character {
+    /// An emoji (or symbol) rather than a letter, digit or punctuation typed by accident.
+    var isEmojiLike: Bool {
+        unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
     }
 }

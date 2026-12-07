@@ -12,6 +12,15 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Changed
+- Editing a space opens a window centered over the browser instead of a small popover, with a live preview of how
+  the space will look, a larger emoji grid, an "Any emoji" field, and named colour swatches. Cancel (or Escape)
+  puts everything back.
+
+### Fixed
+- Custom colours and emoji picked from the macOS colour and Emoji & Symbols panels now apply to the space. Before,
+  the editor closed as soon as one of those panels opened, so the pick was lost.
+
 ## Build 164 — 0.2.6 — 2026-12-07
 
 ### Added

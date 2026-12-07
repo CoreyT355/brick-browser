@@ -14,7 +14,6 @@ struct SidebarView: View {
     var openCommandBar: (_ editingCurrentURL: Bool) -> Void
 
     @State private var renaming: RenameTarget?
-    @State private var editingSpaceID: UUID?
     @State private var renameText = ""
     @State private var hoveringHeader = false
     @State private var deletingSpaceID: UUID?
@@ -35,12 +34,6 @@ struct SidebarView: View {
             .environment(\.colorScheme, palette.colorScheme)
             .foregroundStyle(palette.primary)
             .ignoresSafeArea(.container, edges: .top)  // the toolbar row sits at the very top, beside the traffic lights
-            .popover(isPresented: Binding(get: { editingSpaceID != nil }, set: { if !$0 { editingSpaceID = nil } }),
-                     arrowEdge: .trailing) {
-                if let id = editingSpaceID {
-                    SpaceEditorView(store: store, spaceID: id) { editingSpaceID = nil }
-                }
-            }
             .alert(deleteSpaceTitle, isPresented: Binding(get: { deletingSpaceID != nil },
                                                           set: { if !$0 { deletingSpaceID = nil } })) {
                 Button("Delete Space", role: .destructive) {
@@ -151,7 +144,7 @@ struct SidebarView: View {
             Button("Clear Today") { showIn { session.clearToday() } }
                 .disabled(target?.today.isEmpty ?? true)
             Divider()
-            Button("Edit Space…") { editingSpaceID = id }
+            Button("Edit Space…") { editSpace(id) }
             Button("New Space") { session.newSpace() }
             Divider()
             Button("Delete Space…", role: .destructive) { deletingSpaceID = id }
@@ -264,7 +257,7 @@ struct SidebarView: View {
         .background(SpaceHeaderDragMarker())  // its blank part moves the window (MainWindowController.dragArea)
         .contentShape(Rectangle())
         .onHover { hoveringHeader = $0 }
-        .onTapGesture(count: 2) { if !store.isPrivate { editingSpaceID = space.id } }
+        .onTapGesture(count: 2) { if !store.isPrivate { editSpace(space.id) } }
         .contextMenu { spaceMenu(space.id) }
         .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
     }
@@ -336,6 +329,10 @@ struct SidebarView: View {
     }
 
     // MARK: Actions
+
+    private func editSpace(_ id: UUID) {
+        SpaceEditorWindowController.show(store: store, spaceID: id)
+    }
 
     private func drop(_ ids: [String], to destination: ItemLocation, folder: UUID? = nil, index: Int? = nil) {
         for id in ids.compactMap(UUID.init) {

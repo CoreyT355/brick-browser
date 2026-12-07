@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-/// `Brick --snapshot-import=<dir>` renders each Import window screen in light and dark, then exits (before Chromium
+/// `Brick --snapshot-import=<dir>` renders each Import window screen and the space editor in light and dark, then exits (before Chromium
 /// starts). The preview uses the first browser found on this Mac. Debug builds only; for UI review.
 enum ImportSnapshots {
     static func runIfRequested() {
@@ -43,6 +43,28 @@ enum ImportSnapshots {
                     window.orderOut(nil)
                     guard let png = rep.representation(using: .png, properties: [:]) else { continue }
                     try? png.write(to: dir.appendingPathComponent("import-\(name)-\(dark ? "dark" : "light").png"))
+                }
+            }
+        }
+        // The space editor, for the first starter space.
+        MainActor.assumeIsolated {
+            let store = BrowserStore(previewState: BrickState.initial())
+            for dark in [false, true] {
+                let host = NSHostingView(rootView: SpaceEditorView(store: store, spaceID: store.state.spaces[0].id) {})
+                host.frame.size = host.fittingSize
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.backgroundColor = dark ? NSColor(white: 0.16, alpha: 1) : .windowBackgroundColor
+                window.contentView = host
+                window.orderFrontRegardless()
+                host.layoutSubtreeIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                window.orderOut(nil)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent("space-editor-\(dark ? "dark" : "light").png"))
                 }
             }
         }
