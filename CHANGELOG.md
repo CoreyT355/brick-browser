@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 168 — 0.2.7 — 2026-12-10
+
 ### Added
 - Videos pick up where you left off. When a page with a video of a minute or more opens again (after quitting
   Brick, a crash, a reload or a sleeping tab waking up), the video jumps back to a few seconds before where you
