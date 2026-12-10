@@ -34,8 +34,9 @@ constexpr const char *kMediaMessage = "brick-media";
 constexpr const char *kEditedMessage = "brick-edited";
 
 /// Whether a page host belongs to a boost's site: equal to it, or a subdomain of it. Case-insensitive; a leading
-/// "www." on the host is ignored. An empty site matches nothing.
+/// "www." on the host is ignored. An empty site matches nothing; "*" matches every host (Brick's built-in scripts).
 inline bool SiteMatches(const std::string &host, const std::string &site) {
+  if (site == "*") return !host.empty();
   auto lower = [](std::string s) {
     for (auto &c : s) c = (char)tolower((unsigned char)c);
     return s;

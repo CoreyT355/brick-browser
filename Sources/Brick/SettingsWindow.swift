@@ -97,6 +97,11 @@ struct SettingsView: View {
                      : "Enter an http(s) address with %s where the search terms go. Until then, searches use DuckDuckGo.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if settings.searchEngine != .custom {
+                Toggle("Show search suggestions", isOn: $settings.showSearchSuggestions)
+                Text("As you type in the command bar, \(settings.searchEngine.displayName) suggests searches. What you type is sent to it, without cookies.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Archive Today tabs after", selection: $settings.archiveAfterHours) {
                 ForEach(BrickSettings.archiveChoices, id: \.self) { Text(Self.label(forHours: $0)).tag($0) }
             }
@@ -110,6 +115,10 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Automatic Picture in Picture", isOn: $settings.autoPictureInPicture)
             Text("Video that is playing pops out when you switch to another tab, and returns when you come back.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Resume videos where you left off", isOn: $settings.resumeVideos)
+            Text("When a page with a long video opens again, after quitting Brick or reloading, the video picks up "
+                 + "where you stopped. Applies to pages loaded after you change it.")
                 .font(.caption).foregroundStyle(.secondary)
             Section("Engine") {
                 LabeledContent("Engine", value: engineVersionLine(engineVersion: BKEngine.engineVersion()))

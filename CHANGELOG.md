@@ -12,7 +12,18 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Added
+- Videos pick up where you left off. When a page with a video of a minute or more opens again (after quitting
+  Brick, a crash, a reload or a sleeping tab waking up), the video jumps back to a few seconds before where you
+  stopped (for a tab reopened at launch, once you press play). It works on any site, YouTube and Dropout included.
+  Finished videos start over, and links to a set time (YouTube's `t=`) still win. Turn it off in Settings › General › "Resume videos where you left off".
+
 ### Changed
+- The new tab bar (⌘T, and ⌘L to edit the address) works like Arc's. Before you type it lists your recent tabs.
+  Typing the start of a site you've visited completes it in place ("yo" → youtube.com), so Return goes straight
+  there; keep typing to replace it, or press Delete to search for what you typed. Search suggestions from your search
+  engine appear as you type (DuckDuckGo or Google, sent without cookies; turn them off in Settings › General). Rows
+  show site icons and follow the pointer, and the bar grows and shrinks with its results.
 - Editing a space opens a window centered over the browser instead of a small popover, with a live preview of how
   the space will look, a larger emoji grid, an "Any emoji" field, and named colour swatches. Cancel (or Escape)
   puts everything back.

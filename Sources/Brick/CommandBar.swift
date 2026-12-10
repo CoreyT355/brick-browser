@@ -10,10 +10,17 @@ struct CommandAction: Identifiable {
     let run: () -> Void
 }
 
-/// ⌘T / ⌘L floating command bar. Rows: "open what you typed", matching tabs, actions, then history.
+/// ⌘T / ⌘L floating command bar, as Arc's: recent tabs before you type; then what you typed (autocompleted inline to
+/// a site you've been to), search suggestions, matching tabs, actions and history. The panel grows with its rows.
 final class CommandBarController: NSObject, ObservableObject {
-    @Published var query = ""
+    /// What the user typed (without the selected inline completion).
+    @Published private(set) var query = ""
     @Published var highlighted = 0
+    /// The inline completion shown selected after the typed text, and where Return then goes.
+    @Published private(set) var completion: (display: String, url: String)?
+    @Published private(set) var suggestions: [String] = []
+    /// Tabs used most recently, offered before anything is typed.
+    @Published private(set) var recent: [BrowserStore.Match] = []
     private(set) var editingCurrentURL = false
     /// Set when the bar is picking the content of a new split pane for this row.
     private(set) var splitTarget: UUID?
@@ -25,17 +32,30 @@ final class CommandBarController: NSObject, ObservableObject {
     private let session: WindowSession
     private var panel: CommandPanel?
     private var keyMonitor: Any?
+    weak var field: NSTextField?
+    /// The first edit replaces the whole (selected) current address when ⌘L opened the bar.
+    private var replacingAll = false
+    private var suggestionTask: Task<Void, Never>?
+    /// The panel's top edge and centre (screen coordinates): it grows downward from there.
+    private var anchor = NSPoint.zero
+
+    static let width: CGFloat = 640
+    static let fieldHeight: CGFloat = 60
+    static let rowHeight: CGFloat = 42
+    static let maxVisibleRows = 9
 
     init(store: BrowserStore, session: WindowSession) { self.store = store; self.session = session }
 
     enum Row: Identifiable {
         case open(String)
+        case search(String)
         case tab(BrowserStore.Match)
         case history(HistoryEntry)
         case action(CommandAction)
         var id: String {
             switch self {
             case .open(let s): "open:\(s)"
+            case .search(let s): "search:\(s)"
             case .tab(let m): m.id.uuidString
             case .history(let h): "history:\(h.url)"
             case .action(let a): "action:\(a.id)"
@@ -45,16 +65,28 @@ final class CommandBarController: NSObject, ObservableObject {
 
     var rows: [Row] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return [] }
+        guard !q.isEmpty else { return editingCurrentURL ? [] : recent.map(Row.tab) }
+        var rows: [Row] = []
+        if let completion {
+            rows += [.open(completion.url), .search(q)]
+        } else {
+            rows.append(.open(q))
+        }
+        rows += suggestions.prefix(4).map(Row.search)
         let tabs = store.search(q)
-        var rows: [Row] = [.open(q)] + tabs.map(Row.tab)
+        rows += tabs.map(Row.tab)
         if q.count >= 2, let provider = actionsProvider {
-            let scored = provider().compactMap { a in fuzzyScore(query: q, candidate: a.title).map { (a, $0) } }
+            // Prefix or word-start matches only: scattered letters ("yo" in "Copy URL") would crowd out sites.
+            let scored = provider().compactMap { a in
+                fuzzyScore(query: q, candidate: a.title).flatMap { $0 >= 2 ? (a, $0) : nil }
+            }
             rows += scored.sorted { $0.1 > $1.1 }.prefix(5).map { Row.action($0.0) }
         }
-        let openURLs = Set(tabs.map(\.url))
-        rows += HistoryStore.shared.search(q, limit: 12).filter { !openURLs.contains($0.url) }.prefix(6).map(Row.history)
-        return rows
+        var shown = Set(tabs.map(\.url))
+        if let completion { shown.insert(completion.url) }
+        rows += HistoryStore.shared.search(q, limit: 12).filter { !shown.contains($0.url) }.prefix(6).map(Row.history)
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.id).inserted }
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -65,20 +97,95 @@ final class CommandBarController: NSObject, ObservableObject {
         self.splitTarget = splitTarget
         let current = session.selectedItemID.flatMap { store.live[$0]?.url ?? store.item($0)?.tabData?.url }
         query = editingCurrentURL ? (current ?? "") : ""
+        completion = nil
+        suggestions = []
+        suggestionTask?.cancel()
+        recent = store.recentTabs(excluding: session.selectedItemID, limit: 6)
         highlighted = 0
+        replacingAll = editingCurrentURL
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        let size = NSSize(width: 640, height: 380)
-        let frame = area ?? window.frame
-        panel.setFrame(commandBarFrame(size: size, centeredOn: frame), display: true)
+        // Placed as if at full height, centered on the area, then grown downward from that top edge as rows arrive.
+        let full = commandBarFrame(size: NSSize(width: Self.width, height: Self.height(forRows: Self.maxVisibleRows)),
+                                   centeredOn: area ?? window.frame)
+        anchor = NSPoint(x: full.midX, y: full.maxY - full.height * 0.12)
+        fit(rowCount: rows.count)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
+        if let field {
+            field.stringValue = query
+            panel.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+        }
         installKeyMonitor()
+    }
+
+    static func height(forRows count: Int) -> CGFloat {
+        count == 0 ? fieldHeight : fieldHeight + 1 + 16 + CGFloat(min(count, maxVisibleRows)) * rowHeight
+    }
+
+    /// Sizes the panel for `rowCount` rows, keeping its top edge where it opened.
+    func fit(rowCount: Int) {
+        guard let panel else { return }
+        let height = Self.height(forRows: rowCount)
+        let frame = NSRect(x: (anchor.x - Self.width / 2).rounded(), y: (anchor.y - height).rounded(),
+                           width: Self.width, height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// The field's text changed (typing, deleting, pasting). Completes inline only when the text grew at the end, so
+    /// deleting a completion doesn't bring it straight back.
+    func textChanged(to text: String) {
+        let grew = replacingAll || (text.count > query.count && text.hasPrefix(query))
+        replacingAll = false
+        query = text
+        highlighted = 0
+        let q = text.trimmingCharacters(in: .whitespaces)
+        if grew {
+            let urls = HistoryStore.shared.search(q, limit: 12).map(\.url) + store.search(q).map(\.url)
+            completion = InlineCompletion.complete(text, urls: urls)
+        } else {
+            completion = nil
+        }
+        if let completion, let editor = field?.currentEditor() {
+            let typedLength = (text as NSString).length
+            let fullLength = (completion.display as NSString).length
+            if fullLength > typedLength {
+                editor.string = completion.display
+                editor.selectedRange = NSRange(location: typedLength, length: fullLength - typedLength)
+            }
+        }
+        requestSuggestions(for: q)
+    }
+
+    /// Tab (or → at the end) keeps the completion: it becomes typed text.
+    private func acceptCompletion() -> Bool {
+        guard let completion, let editor = field?.currentEditor() else { return false }
+        editor.string = completion.display
+        editor.selectedRange = NSRange(location: (completion.display as NSString).length, length: 0)
+        query = completion.display
+        self.completion = nil
+        return true
+    }
+
+    private func requestSuggestions(for q: String) {
+        suggestionTask?.cancel()
+        let settings = BrickSettings.shared
+        guard settings.showSearchSuggestions, !q.isEmpty, !q.contains("://") else { suggestions = []; return }
+        let engine = settings.searchEngine
+        suggestionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let results = await SearchSuggestions.fetch(q, engine: engine)
+            guard !Task.isCancelled, let self, self.query.trimmingCharacters(in: .whitespaces) == q else { return }
+            self.suggestions = results
+        }
     }
 
     func hide() {
         splitTarget = nil
+        suggestionTask?.cancel()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
         guard let panel else { return }
@@ -91,15 +198,16 @@ final class CommandBarController: NSObject, ObservableObject {
         let rows = self.rows
         let target = splitTarget
         guard rows.indices.contains(highlighted) else { return hide() }
+        func open(_ url: String) {
+            if let target { session.addPane(toRow: target, url: url) }
+            else if editingCurrentURL { session.navigateSelected(to: url) } else { session.openTab(url) }
+        }
         switch rows[highlighted] {
-        case .open(let text):
-            if let target { session.addPane(toRow: target, url: text) }
-            else if editingCurrentURL { session.navigateSelected(to: text) } else { session.openTab(text) }
+        case .open(let text): open(text)
+        case .search(let text): open(BrickSettings.shared.searchURL(for: text))
         case .tab(let match):
             if let target { session.addPane(toRow: target, existing: match.id) } else { session.reveal(match.id) }
-        case .history(let entry):
-            if let target { session.addPane(toRow: target, url: entry.url) }
-            else if editingCurrentURL { session.navigateSelected(to: entry.url) } else { session.openTab(entry.url) }
+        case .history(let entry): open(entry.url)
         case .action(let action):
             hide()
             action.run()
@@ -121,7 +229,7 @@ final class CommandBarController: NSObject, ObservableObject {
         return panel
     }
 
-    /// Arrow keys / escape go to us, not the text field's field editor.
+    /// Arrow keys, Tab, Return and Escape go to us, not the text field's field editor.
     private func installKeyMonitor() {
         if keyMonitor != nil { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -132,6 +240,7 @@ final class CommandBarController: NSObject, ObservableObject {
             case 125: if count > 0 { self.highlighted = (self.highlighted + 1) % count }; return nil  // ↓
             case 126: if count > 0 { self.highlighted = (self.highlighted - 1 + count) % count }; return nil // ↑
             case 36, 76: self.commit(); return nil                             // return / enter
+            case 48: return self.acceptCompletion() ? nil : event              // tab
             default: return event
             }
         }
@@ -147,87 +256,167 @@ final class CommandPanel: NSPanel {
     }
 }
 
+/// The bar's text field: AppKit's, so an inline completion can sit selected after the typed text.
+struct CommandField: NSViewRepresentable {
+    let controller: CommandBarController
+
+    func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 20)
+        field.placeholderString = "Search or enter URL…"
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.delegate = context.coordinator
+        controller.field = field
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {}
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        let controller: CommandBarController
+        init(controller: CommandBarController) { self.controller = controller }
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            controller.textChanged(to: field.stringValue)
+        }
+    }
+}
+
 struct CommandBarView: View {
     @ObservedObject var controller: CommandBarController
-    @FocusState private var focused: Bool
 
     var body: some View {
+        let rows = controller.rows
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.softLabel)
-                TextField("Search or enter URL…", text: $controller.query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 20))
-                    .focused($focused)
-                    .onChange(of: controller.query) { controller.highlighted = 0 }
+                Image(systemName: controller.editingCurrentURL ? "link" : "magnifyingglass").foregroundStyle(.softLabel)
+                CommandField(controller: controller)
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .frame(height: CommandBarController.fieldHeight)
 
-            let rows = controller.rows
             if !rows.isEmpty {
                 Divider()
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                            rowView(row)
-                                .padding(.horizontal, 12).frame(height: 40)
-                                .background(RoundedRectangle(cornerRadius: 8)
-                                    .fill(i == controller.highlighted ? Color.rowHighlight : .clear))
-                                .foregroundStyle(i == controller.highlighted ? Color.white : Color.primary)
-                                .contentShape(Rectangle())
-                                .onTapGesture { controller.highlighted = i; controller.commit() }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 2) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                                let selected = i == controller.highlighted
+                                rowView(row, selected: selected)
+                                    .padding(.horizontal, 12).frame(height: CommandBarController.rowHeight - 2)
+                                    .background(RoundedRectangle(cornerRadius: 8)
+                                        .fill(selected ? Color.rowHighlight : .clear))
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .contentShape(Rectangle())
+                                    .onHover { inside in if inside { controller.highlighted = i } }
+                                    .onTapGesture { controller.highlighted = i; controller.commit() }
+                                    .id(row.id)
+                            }
                         }
+                        .padding(8)
                     }
-                    .padding(8)
+                    .onChange(of: controller.highlighted) { _, i in
+                        if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) }
+                    }
                 }
             }
-            Spacer(minLength: 0)
         }
+        .frame(width: CommandBarController.width, height: CommandBarController.height(forRows: rows.count), alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.15)))
-        .onAppear { focused = true }
+        .onChange(of: rows.count) { _, n in controller.fit(rowCount: n) }
+    }
+
+    private func trailing(_ text: String) -> some View {
+        Text(text).font(.caption).opacity(0.85)
     }
 
     @ViewBuilder
-    private func rowView(_ row: CommandBarController.Row) -> some View {
+    private func rowView(_ row: CommandBarController.Row, selected: Bool) -> some View {
         switch row {
         case .open(let text):
             let url = text.resolvedURL
             let isSearch = url == BrickSettings.shared.searchURL(for: text)
-            HStack {
-                Image(systemName: isSearch ? "magnifyingglass" : "arrow.up.right.square")
-                Text(isSearch ? "Search for “\(text)”" : url).lineLimit(1)
+            HStack(spacing: 10) {
+                if isSearch { Image(systemName: "magnifyingglass").frame(width: 18) } else { SiteIcon(page: url).frame(width: 18) }
+                Text(isSearch ? "Search for “\(text)”" : url.shortDisplayURL).lineLimit(1)
                 Spacer()
-                Text(controller.splitTarget != nil ? "Add Pane" : (controller.editingCurrentURL ? "Go" : "New Tab")).font(.caption).opacity(0.85)
+                trailing(controller.splitTarget != nil ? "Add Pane" : (controller.editingCurrentURL ? "Go" : "Open"))
+            }
+        case .search(let text):
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").frame(width: 18)
+                Text(text).lineLimit(1)
+                Spacer()
+                trailing(BrickSettings.shared.searchEngine.displayName)
             }
         case .tab(let match):
-            HStack {
-                Image(systemName: "square.on.square")
+            HStack(spacing: 10) {
+                SiteIcon(page: match.url, icon: match.favicon).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(match.title).lineLimit(1)
-                    Text(match.url.displayHost).font(.caption).opacity(0.85)
+                    Text(match.title.isEmpty ? match.url.displayHost : match.title).lineLimit(1)
+                    Text(match.url.displayHost).font(.caption).opacity(0.75)
                 }
                 Spacer()
-                Text(match.spaceName.map { "Switch to Tab · \($0)" } ?? "Favorite").font(.caption).opacity(0.85)
+                trailing(match.spaceName.map { "Switch to Tab · \($0)" } ?? "Favorite")
             }
         case .history(let entry):
-            HStack {
-                Image(systemName: "clock")
+            HStack(spacing: 10) {
+                SiteIcon(page: entry.url).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title.isEmpty ? entry.url.displayHost : entry.title).lineLimit(1)
-                    Text(entry.url.displayHost).font(.caption).opacity(0.85)
+                    Text(entry.url.displayHost).font(.caption).opacity(0.75)
                 }
                 Spacer()
-                Text("History").font(.caption).opacity(0.85)
+                trailing("History")
             }
         case .action(let action):
-            HStack {
-                Image(systemName: action.symbol)
+            HStack(spacing: 10) {
+                Image(systemName: action.symbol).frame(width: 18)
                 Text(action.title).lineLimit(1)
                 Spacer()
-                Text(action.shortcut ?? "Action").font(.caption).opacity(0.85)
+                trailing(action.shortcut ?? "Action")
             }
         }
+    }
+}
+
+/// A site's icon: the tab's own favicon when known, else the site's /favicon.ico, else a globe.
+struct SiteIcon: View {
+    let page: String
+    var icon: String? = nil
+
+    private var url: URL? {
+        if let icon, let url = URL(string: icon) { return url }
+        guard let page = URL(string: page), let scheme = page.scheme, let host = page.host else { return nil }
+        return URL(string: "\(scheme)://\(host)/favicon.ico")
+    }
+
+    var body: some View {
+        AsyncImage(url: url) { image in
+            image.resizable().interpolation(.high)
+        } placeholder: {
+            Image(systemName: "globe").resizable().opacity(0.6)
+        }
+        .frame(width: 16, height: 16)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+extension String {
+    /// "https://www.youtube.com/" → "youtube.com"; "https://github.com/a/b" → "github.com/a/b".
+    var shortDisplayURL: String {
+        var s = Substring(self)
+        for prefix in ["https://", "http://"] where s.hasPrefix(prefix) { s = s.dropFirst(prefix.count) }
+        if s.hasPrefix("www.") { s = s.dropFirst(4) }
+        if s.hasSuffix("/") && s.filter({ $0 == "/" }).count == 1 { s = s.dropLast() }
+        return String(s)
     }
 }
 

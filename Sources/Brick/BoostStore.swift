@@ -57,12 +57,16 @@ final class BoostStore: ObservableObject {
         push()
     }
 
-    /// Enabled boosts as the JSON the renderers read.
-    private func push() {
+    /// Enabled boosts, plus Brick's built-in page scripts, as the JSON the renderers read. Applies to pages loaded
+    /// afterwards.
+    func push() {
         var enabled = boosts.filter(\.enabled).map { ["site": $0.site, "css": $0.css, "js": $0.js] }
         // Brick installs extensions: the store says "Add to Brick" (built in, not a user boost).
         enabled.append(["site": WebStoreBranding.site, "css": "", "js": WebStoreBranding.script])
         enabled.append(["site": WebStoreBranding.calloutSite, "css": "", "js": WebStoreBranding.calloutScript])
+        if BrickSettings.shared.resumeVideos {
+            enabled.append(["site": VideoResume.site, "css": "", "js": VideoResume.script])
+        }
         let data = (try? JSONSerialization.data(withJSONObject: enabled)) ?? Data("[]".utf8)
         BKBoosts.setBoostsJSON(String(decoding: data, as: UTF8.self))
     }

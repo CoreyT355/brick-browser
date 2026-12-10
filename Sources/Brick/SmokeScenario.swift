@@ -25,6 +25,12 @@ enum SmokeScenario {
             case "eyedropper": eyedropper(delegate)
             case "cookies-set": cookiesSet(delegate)
             case "cookies-check": cookiesCheck(delegate)
+            case "command-bar": commandBar(delegate)
+            case "yt-set": youTubeResume(delegate, set: true)
+            case "yt-check": youTubeResume(delegate, set: false)
+            case "yt-relaunch": youTubeRelaunch(delegate)
+            case "resume-set": resumeProbe(delegate, set: true)
+            case "resume-check": resumeProbe(delegate, set: false)
             case "peek": peek(delegate)
             case "peek-esc": peekEsc(delegate)
             case "little": little(delegate)
@@ -322,6 +328,160 @@ enum SmokeScenario {
                 then(target.store.live[id]?.title == "c1")
             }
         } }
+    }
+
+    /// Command bar: with youtube.com in history and two tabs open, ⌘T shows recent tabs; typing "yo" completes inline
+    /// to youtube.com (the rest selected); deleting doesn't bring the completion back; typing on does; Return opens
+    /// it. Logs each state and writes shot-<state>.png of the bar into the data folder.
+    @MainActor private static func commandBar(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget, let controller = target.window.windowController as? MainWindowController
+        else { log("no main window"); finish(); return }
+        let bar = controller.commandBar
+        for _ in 0..<3 { HistoryStore.shared.record(url: "https://www.youtube.com/watch?v=brick", title: "A YouTube video") }
+        HistoryStore.shared.record(url: "https://github.com/CoreyT355/brick-browser", title: "brick-browser")
+        func state(_ name: String) {
+            let editor = bar.field?.currentEditor()
+            let range = editor?.selectedRange ?? NSRange()
+            log("bar \(name) text=\(bar.field?.stringValue ?? "?") selected=\(range.location),\(range.length) "
+                + "rows=\(bar.rows.map(\.id).prefix(4).joined(separator: " | ")) count=\(bar.rows.count) "
+                + "height=\(Int(bar.field?.window?.frame.height ?? 0))")
+            if let view = bar.field?.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: BrickConfig.supportDirectory.appendingPathComponent("shot-\(name).png"))
+            }
+        }
+        func type(_ text: String) { (bar.field?.currentEditor() as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        openAndWait(target, "https://example.com/") { _, _ in
+            openAndWait(target, "https://en.wikipedia.org/wiki/Brick") { _, _ in
+                delegate.newTab(nil)
+                after(1) {
+                    state("empty")
+                    type("y"); type("o")
+                    after(0.3) {
+                        state("typed")
+                        after(1.5) {
+                            state("suggestions")
+                            (bar.field?.currentEditor() as? NSTextView)?.deleteBackward(nil)
+                            after(0.3) {
+                                state("deleted")
+                                type("u")
+                                after(0.3) {
+                                    state("retyped")
+                                    bar.commit()
+                                    after(2) {
+                                        let url = target.session.selectedItemID.flatMap { target.store.live[$0]?.url } ?? "?"
+                                        log("bar opened \(url)")
+                                        log("done")
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Video resume on a tab restored at launch (run on the data yt-set left, or a copy of a profile): reports the
+    /// restored video (YouTube leaves it paused at 0 until played), presses YouTube's play button, reports again.
+    @MainActor private static func youTubeRelaunch(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let report = "var v = document.querySelector('video');"
+            + "document.title = 'R script=' + !!window.__brickResume + ' url=' + location.href"
+            + " + ' t=' + (v ? Math.round(v.currentTime) : -1) + ' d=' + (v ? Math.round(v.duration) : -1)"
+            + " + ' muted=' + (v ? v.muted : '-') + ' paused=' + (v ? v.paused : '-')"
+        var waited = 0.0
+        poll(every: 0.5, until: {
+            waited += 0.5
+            return waited > 30 || target.session.selectedItemID.flatMap { target.store.tabFor($0) } != nil
+        }) {
+            guard let id = target.session.selectedItemID, let tab = target.store.tabFor(id) else { log("no restored tab"); finish(); return }
+            log("restored \(target.store.live[id]?.url ?? "?")")
+            after(10) {
+                tab.evaluate(withUserGesture: report)
+                after(1) {
+                    log("before-play \(target.store.live[id]?.title ?? "?")")
+                    tab.evaluate(withUserGesture: "var b = document.querySelector('.ytp-large-play-button') "
+                        + "|| document.querySelector('.ytp-play-button'); b && b.click();")
+                    after(5) {
+                        tab.evaluate(withUserGesture: report)
+                        after(1) { log("after-play \(target.store.live[id]?.title ?? "?")"); log("done"); finish() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Video resume on real YouTube (network). yt-set: search results, click the first video (YouTube's in-page
+    /// navigation, which loads the video before changing the address), play from 3:20 for a few seconds, pause, quit.
+    /// yt-check, on the same data: opens the address the first half ended on and reports where the video starts.
+    @MainActor private static func youTubeResume(_ delegate: AppDelegate, set: Bool) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        let report = "var v = document.querySelector('video');"
+            + "var keys = Object.keys(localStorage).filter(function (k) { return k.indexOf('__brickResume') === 0; });"
+            + "document.title = 'yt script=' + !!window.__brickResume + ' url=' + location.pathname + location.search"
+            + " + ' t=' + (v ? Math.round(v.currentTime) : -1) + ' d=' + (v ? Math.round(v.duration) : -1)"
+            + " + ' muted=' + (v ? v.muted : '-') + ' paused=' + (v ? v.paused : '-') + ' keys=' + keys.join(',')"
+            + " + ' saved=' + (keys[0] ? localStorage.getItem(keys[0]) : '')"
+        func read(_ id: UUID, _ tab: BKTab, _ label: String, then: @escaping @MainActor () -> Void) {
+            tab.evaluate(withUserGesture: report)
+            after(1) { log("\(label) \(target.store.live[id]?.title ?? "?")"); then() }
+        }
+        let marker = BrickConfig.supportDirectory.appendingPathComponent("yt-url.txt")
+        if set {
+            openAndWait(target, "https://www.youtube.com/results?search_query=big+buck+bunny+10+minutes") { id, tab in
+                after(5) {
+                    tab.evaluate(withUserGesture: "var a = document.querySelector('a#video-title[href^=\"/watch\"]') "
+                        + "|| document.querySelector('a[href^=\"/watch\"]'); a && a.click();")
+                    after(8) {
+                        tab.evaluate(withUserGesture: "var v = document.querySelector('video'); if (v) { v.muted = false; "
+                            + "v.currentTime = 200; v.play(); }")
+                        after(8) {
+                            tab.evaluate(withUserGesture: "var v = document.querySelector('video'); v && v.pause();")
+                            after(1.5) {
+                                read(id, tab, "yt after-pause") {
+                                    try? (target.store.live[id]?.url ?? "").write(to: marker, atomically: true, encoding: .utf8)
+                                    target.store.saveNow()
+                                    log("done"); finish()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let url = (try? String(contentsOf: marker, encoding: .utf8)) ?? ""
+            log("yt reopening \(url)")
+            openAndWait(target, url) { id, tab in
+                after(8) { read(id, tab, "yt reopened") { log("done"); finish() } }
+            }
+        }
+    }
+
+    /// Video resume (VideoResume, injected on every site). resume-set: a 20-minute "video" on example.com is paused at
+    /// 10:00 and the page reports whether the position was stored. resume-check, on the same data after a relaunch:
+    /// a new video of the same length on the same page reports where the script moved it (expected 597, 3 s back).
+    /// The video is a real <video> element whose duration and time are stubbed, so no media is needed.
+    @MainActor private static func resumeProbe(_ delegate: AppDelegate, set: Bool) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        openAndWait(target, "https://example.com/") { id, tab in
+            let video = "var v = document.createElement('video'), t = 0;"
+                + "Object.defineProperty(v, 'duration', { get: function () { return 1200; } });"
+                + "Object.defineProperty(v, 'currentTime', { get: function () { return t; }, set: function (x) { t = x; } });"
+                + "document.body.appendChild(v); v.dispatchEvent(new Event('loadedmetadata'));"
+            let probe = set
+                ? "t = 600; v.dispatchEvent(new Event('pause'));"
+                    + "document.title = 'stored ' + (localStorage.getItem('__brickResume:https://example.com/') ? 1 : 0)"
+                : "document.title = 'resumed ' + t"
+            tab.evaluate(withUserGesture: video + probe)
+            after(0.8) {
+                log("resume \(target.store.live[id]?.title ?? "?")")
+                log("done")
+                finish()
+            }
+        }
     }
 
     /// First half of the cross-style cookie check: sets a persistent cookie in the default and a named profile.

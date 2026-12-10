@@ -18,6 +18,11 @@ final class BrickSettings: ObservableObject {
 
     /// The results page for a query with the chosen engine.
     func searchURL(for query: String) -> String { searchEngine.url(for: query, customTemplate: customSearchURL) }
+    /// Ask the search engine for suggestions as you type in the command bar (DuckDuckGo and Google; sent without
+    /// cookies).
+    @Published var showSearchSuggestions: Bool {
+        didSet { defaults.set(showSearchSuggestions, forKey: "settings.showSearchSuggestions") }
+    }
     @Published var archiveAfterHours: Int {
         didSet { defaults.set(archiveAfterHours, forKey: "settings.archiveAfterHours") }
     }
@@ -32,6 +37,14 @@ final class BrickSettings: ObservableObject {
     /// Pop playing video out into picture-in-picture when switching away from its tab.
     @Published var autoPictureInPicture: Bool {
         didSet { defaults.set(autoPictureInPicture, forKey: "settings.autoPictureInPicture") }
+    }
+
+    /// Remember where long videos were and pick up there when their page loads again (see VideoResume).
+    @Published var resumeVideos: Bool {
+        didSet {
+            defaults.set(resumeVideos, forKey: "settings.resumeVideos")
+            BoostStore.shared.push()
+        }
     }
 
     /// Air Traffic Control: rules for links opened from other apps, top to bottom.
@@ -76,6 +89,8 @@ final class BrickSettings: ObservableObject {
         airTrafficRules = defaults.data(forKey: "settings.airTrafficRules").flatMap { try? JSONDecoder().decode([AirTrafficRule].self, from: $0) } ?? []
         airTrafficFallback = defaults.string(forKey: "settings.airTrafficFallback").flatMap(UUID.init(uuidString:))
         autoPictureInPicture = defaults.object(forKey: "settings.autoPictureInPicture") as? Bool ?? true
+        showSearchSuggestions = defaults.object(forKey: "settings.showSearchSuggestions") as? Bool ?? true
+        resumeVideos = defaults.object(forKey: "settings.resumeVideos") as? Bool ?? true
         archiveAfterHours = Self.archiveChoices.contains(hours) ? hours : 12
         let idle = defaults.object(forKey: "settings.unloadIdleAfterMinutes") as? Int ?? 60
         unloadIdleAfterMinutes = Self.unloadChoices.contains(idle) ? idle : 60

@@ -803,6 +803,21 @@ final class BrowserStore: NSObject, ObservableObject {
         let title: String
         let url: String
         let spaceName: String?
+        var favicon: String? = nil
+    }
+
+    /// Open tabs (favorites, pinned and Today in every space) by when they were last used, newest first.
+    func recentTabs(excluding excluded: UUID?, limit: Int) -> [Match] {
+        var all: [(SidebarItem, String?)] = state.favorites.map { ($0, nil) }
+        for space in state.spaces { all += (space.pinned.allTabs + space.today).map { ($0, space.name) } }
+        return all.filter { $0.0.id != excluded && $0.0.tabData != nil }
+            .sorted { $0.0.lastActiveAt > $1.0.lastActiveAt }
+            .prefix(limit)
+            .map { item, space in
+                let data = item.tabData!
+                return Match(id: item.id, title: live[item.id]?.title ?? item.title, url: live[item.id]?.url ?? data.url,
+                             spaceName: space, favicon: data.faviconURL)
+            }
     }
 
     func search(_ query: String) -> [Match] {
@@ -814,7 +829,7 @@ final class BrowserStore: NSObject, ObservableObject {
                 guard let data = item.tabData else { continue }
                 let title = live[item.id]?.title ?? item.title
                 if title.lowercased().contains(q) || data.url.lowercased().contains(q) {
-                    results.append(Match(id: item.id, title: title, url: data.url, spaceName: spaceName))
+                    results.append(Match(id: item.id, title: title, url: data.url, spaceName: spaceName, favicon: data.faviconURL))
                 }
             }
         }
