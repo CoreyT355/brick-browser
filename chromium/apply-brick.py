@@ -667,6 +667,40 @@ edit("chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_deleg
      "Brick: Chrome's window stays hidden")
 print("page full screen done")
 
+
+# Right-click menus on pages: Chrome looks for the views window around the page to show its menu, and a page in
+# Brick's window has none, so no menu opened. The hidden Chrome window holding the tab stands in (it only supplies
+# the menu's colours); the menu still opens over Brick's window at the click.
+CONTEXT_MENU = "chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm"
+edit(CONTEXT_MENU,
+     '#include "chrome/browser/headless/headless_mode_util.h"\n',
+     '#include "chrome/browser/brick/brick_host.h"\n'
+     '#include "chrome/browser/headless/headless_mode_util.h"\n'
+     '#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"\n'
+     '#include "components/tabs/public/tab_interface.h"\n'
+     '#include "ui/base/base_window.h"\n',
+     '"chrome/browser/brick/brick_host.h"')
+edit(CONTEXT_MENU,
+     "      source_web_contents_->GetNativeView());\n"
+     "\n"
+     "  if (!widget || headless::IsHeadlessMode()) {\n",
+     "      source_web_contents_->GetNativeView());\n"
+     "  if (!widget && brick::IsHosted()) {\n"
+     "    // Brick: the page is in Brick's window; use the hidden Chrome window holding its tab.\n"
+     "    if (tabs::TabInterface* tab =\n"
+     "            tabs::TabInterface::MaybeGetFromContents(source_web_contents_)) {\n"
+     "      if (BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();\n"
+     "          browser && browser->GetWindow()) {\n"
+     "        widget = views::Widget::GetWidgetForNativeWindow(\n"
+     "            browser->GetWindow()->GetNativeWindow());\n"
+     "      }\n"
+     "    }\n"
+     "  }\n"
+     "\n"
+     "  if (!widget || headless::IsHeadlessMode()) {\n",
+     "Brick: the page is in Brick's window; use the hidden")
+print("context menu done")
+
 if MISSING:
     sys.exit(f"{len(MISSING)} anchors missing")
 

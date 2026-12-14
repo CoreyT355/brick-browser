@@ -21,6 +21,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 - Each space's sidebar labels its two sections, "Pinned" and "Today". Hover over a label to see what it means,
   including how long Today tabs stay before they're archived.
 
+### Fixed
+- Right-clicking (or two-finger tapping) on a web page shows the menu again: Open Link in New Tab, Copy Link
+  Address, Copy, Inspect and the rest. It had stopped appearing on every page.
+
 ## Build 168 — 0.2.7 — 2026-12-10
 
 ### Added
