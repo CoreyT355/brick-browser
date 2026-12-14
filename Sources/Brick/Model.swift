@@ -144,8 +144,10 @@ struct BrickState: Codable {
     var sidebarVisible = true
     var profiles: [Profile] = []
 
-    static func initial() -> BrickState {
-        let welcome = SidebarItem.tab("https://www.google.com", title: "Google")
+    /// The starter layout. `welcomeURL`: the first Today tab (WelcomePage), else Google.
+    static func initial(welcomeURL: String? = nil) -> BrickState {
+        let welcome = welcomeURL.map { SidebarItem.tab($0, title: WelcomePage.title) }
+            ?? SidebarItem.tab("https://www.google.com", title: "Google")
         let personal = Space(
             name: "Personal", icon: "🏠", theme: SpaceTheme.presets[0],
             pinned: [.tab("https://github.com", title: "GitHub")],

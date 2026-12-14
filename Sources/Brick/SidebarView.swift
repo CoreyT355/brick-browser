@@ -87,6 +87,10 @@ struct SidebarView: View {
             spaceHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    sectionLabel("Pinned", help: "Pinned tabs stay until you remove them.")
+                        .padding(.bottom, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id), index: 0); return true }
                     ForEach(space.pinned) { item in
                         SidebarRow(store: store, item: item, depth: 0, onRename: beginRename)
                     }
@@ -262,8 +266,24 @@ struct SidebarView: View {
         .dropDestination(for: String.self) { ids, _ in drop(ids, to: .pinned(space.id)); return true }
     }
 
+    /// A small section heading in the space's list ("Pinned", "Today"), explained on hover.
+    private func sectionLabel(_ title: String, help: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
+            .padding(.leading, 8)
+            .help(help)
+    }
+
+    private var todayHelp: String {
+        let hours = BrickSettings.shared.archiveAfterHours
+        guard hours > 0 else { return "Today tabs stay until you close them (archiving is off in Settings)." }
+        return "Today tabs you haven't looked at for \(SettingsView.label(forHours: hours)) move to the Archive. "
+            + "Pin a tab (⌘D) to keep it."
+    }
+
     private var todayDivider: some View {
-        HStack {
+        HStack(spacing: 8) {
+            sectionLabel("Today", help: todayHelp)
             Rectangle().fill(palette.divider).frame(height: 1)
             if !space.today.isEmpty {
                 Button("Clear") { session.clearToday() }

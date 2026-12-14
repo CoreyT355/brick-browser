@@ -72,8 +72,9 @@ final class BrowserStore: NSObject, ObservableObject {
                 try? FileManager.default.removeItem(at: backup)
                 try? FileManager.default.copyItem(at: stateURL, to: backup)
             }
-            state = .initial()
+            state = .initial(welcomeURL: WelcomePage.fileURL.absoluteString)
         }
+        WelcomePage.install()
         super.init()
     }
 
@@ -860,6 +861,11 @@ extension BrowserStore: BKTabDelegate {
     func tab(_ tab: BKTab, didChangeURL url: String) {
         guard let id = id(for: tab) else { return }
         live[id, default: LiveTabState()].url = url
+        if WelcomePage.isWelcome(url) {
+            // Its buttons set the fragment to an action; the page itself stays out of history.
+            if let action = WelcomePage.action(in: url) { (NSApp.delegate as? AppDelegate)?.performWelcomeAction(action) }
+            return
+        }
         if persistent { HistoryStore.shared.record(url: url, title: live[id]?.title) }
         mutateItem(id) { item in
             if case .tab(var data) = item.kind, data.currentURL != url {

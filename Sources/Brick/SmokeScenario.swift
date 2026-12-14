@@ -29,6 +29,7 @@ enum SmokeScenario {
             case "yt-set": youTubeResume(delegate, set: true)
             case "yt-check": youTubeResume(delegate, set: false)
             case "yt-relaunch": youTubeRelaunch(delegate)
+            case "context-menu": contextMenu(delegate)
             case "resume-set": resumeProbe(delegate, set: true)
             case "resume-check": resumeProbe(delegate, set: false)
             case "peek": peek(delegate)
@@ -1230,6 +1231,63 @@ enum SmokeScenario {
                 window.window?.close()
                 log("done")
                 finish()
+            }
+        }
+    }
+
+    /// Right-clicking a link on a page opens Chrome's context menu: a right mouse down and up on example.com's link,
+    /// then logs the menu's items (the menu is closed again) or that none opened.
+    @MainActor private static func contextMenu(_ delegate: AppDelegate) {
+        guard let target = delegate.smokeTarget else { log("no main window"); finish(); return }
+        openAndWait(target, "https://example.com/") { id, tab in
+            tab.evaluate(withUserGesture: "var r = document.querySelector('a').getBoundingClientRect();"
+                + "document.title = 'rect ' + (r.left + r.width / 2) + ' ' + (r.top + r.height / 2);")
+            after(1) {
+                let parts = (target.store.live[id]?.title ?? "").split(separator: " ")
+                guard parts.count == 3, parts[0] == "rect", let x = Double(parts[1]), let y = Double(parts[2]) else {
+                    log("no link rect: \(target.store.live[id]?.title ?? "nil")"); finish(); return
+                }
+                let view = tab.view
+                guard let window = view.window else { log("tab view has no window"); finish(); return }
+                // CSS pixels from the page's top left; the view isn't flipped.
+                let inView = NSPoint(x: x, y: view.bounds.height - y)
+                let point = view.convert(inView, to: nil)
+                let hit = window.contentView?.hitTest(window.contentView!.convert(point, from: nil))
+                log("link at \(Int(x)),\(Int(y)) hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+                tab.evaluate(withUserGesture: "window.__cm = 0; addEventListener('contextmenu', function () {"
+                    + " document.title = 'contextmenu events ' + (++window.__cm); }, true);")
+                var shown = false
+                let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
+                                                                   queue: nil) { note in
+                    guard let menu = note.object as? NSMenu else { return }
+                    shown = true
+                    log("menu items=\(menu.items.filter { !$0.isSeparatorItem }.prefix(6).map(\.title))")
+                    // BRICK_CONTEXT_ITEM picks an item to run (its title), else the menu is just closed.
+                    let pick = ProcessInfo.processInfo.environment["BRICK_CONTEXT_ITEM"] ?? ""
+                    DispatchQueue.main.async {
+                        if let i = menu.items.firstIndex(where: { $0.title == pick }) {
+                            log("choosing \(pick)")
+                            menu.cancelTracking()
+                            menu.performActionForItem(at: i)
+                        } else {
+                            menu.cancelTracking()
+                        }
+                    }
+                }
+                for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                         clickCount: 1, pressure: 1) else { continue }
+                    NSApp.sendEvent(event)
+                }
+                after(3) {
+                    NotificationCenter.default.removeObserver(token)
+                    log("page: \(target.store.live[id]?.title ?? "nil")")
+                    log(shown ? "context menu shown" : "context menu NOT shown")
+                    log("today=\(target.session.currentSpace.today.count) selected=\(target.session.selectedItemID.flatMap { target.store.live[$0]?.url } ?? "nil") stray chrome windows=\(strayChromeWindows()) windows=\(NSApp.windows.filter(\.isVisible).map { $0.title })")
+                    log("done"); finish()
+                }
             }
         }
     }

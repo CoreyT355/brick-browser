@@ -12,6 +12,15 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Added
+- A new Brick opens on a Welcome tab that explains what works differently: pinned and Today tabs, ⌘T, spaces,
+  favorites, split view, Peek and the Archive. Its buttons open Import and Settings. It sits in Today, so it is
+  archived like any other tab.
+
+### Changed
+- Each space's sidebar labels its two sections, "Pinned" and "Today". Hover over a label to see what it means,
+  including how long Today tabs stay before they're archived.
+
 ## Build 168 — 0.2.7 — 2026-12-10
 
 ### Added

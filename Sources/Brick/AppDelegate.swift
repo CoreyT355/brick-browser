@@ -324,6 +324,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
     @objc func openSettings(_ sender: Any?) { SettingsWindowController.show(store: store) }
+    /// A button on the welcome page (WelcomePage.Action).
+    func performWelcomeAction(_ action: WelcomePage.Action) {
+        switch action {
+        case .importData: importData(nil)
+        case .settings: openSettings(nil)
+        }
+    }
     /// A page Chrome wanted in a window of its own (an extension's welcome page, chrome.tabs.create) becomes a
     /// sidebar tab in the front window: in the current space when it uses the opening profile, else in the first
     /// space that does.
