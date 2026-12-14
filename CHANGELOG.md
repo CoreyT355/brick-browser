@@ -12,6 +12,8 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+## Build 172 — 0.2.8 — 2026-12-14
+
 ### Added
 - A new Brick opens on a Welcome tab that explains what works differently: pinned and Today tabs, ⌘T, spaces,
   favorites, split view, Peek and the Archive. Its buttons open Import and Settings. It sits in Today, so it is
