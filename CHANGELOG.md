@@ -12,6 +12,10 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## Unreleased
 
+### Fixed
+- Typing in the ⌘T / ⌘L bar no longer lags when you have a lot of history (an Arc or Chrome import, say). History
+  is searched about ten times faster and away from your typing, once per key instead of three or four times.
+
 ## Build 172 — 0.2.8 — 2026-12-14
 
 ### Added

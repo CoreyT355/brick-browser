@@ -264,6 +264,27 @@ final class MiscLogicTests: XCTestCase {
         XCTAssertNotNil(h.entries["https://example.com/a"], "keeps the most recent")
     }
 
+    func testHistorySearchKeepsUpWithChangesAndDecoding() throws {
+        var h = HistoryIndex()
+        let now = Date()
+        for i in 0..<30 { h.recordVisit(url: "https://site\(i).example.com/", title: "Page \(i)", at: now) }
+        for _ in 0..<5 { h.recordVisit(url: "https://site7.example.com/", title: nil, at: now) }
+        XCTAssertEqual(h.search("example", limit: 3, now: now).count, 3, "limited")
+        XCTAssertEqual(h.search("example", limit: 3, now: now).first?.url, "https://site7.example.com/", "most visited first")
+        XCTAssertEqual(h.search("PAGE 12", limit: 5, now: now).map(\.url), ["https://site12.example.com/"], "every word, any case")
+        h.updateTitle(url: "https://site3.example.com/", title: "Brick Wall")
+        XCTAssertEqual(h.search("wall", limit: 5, now: now).map(\.url), ["https://site3.example.com/"], "a new title is searchable")
+        XCTAssertFalse(h.search("page 3", limit: 30, now: now).map(\.url).contains("https://site3.example.com/"), "the old title is not")
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        let data = try encoder.encode(h)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("searchKeys"), "the cache isn't saved")
+        let decoded = try decoder.decode(HistoryIndex.self, from: data)
+        XCTAssertEqual(decoded.search("wall", limit: 5, now: now).map(\.url), ["https://site3.example.com/"])
+        XCTAssertEqual(decoded.search("café", limit: 5, now: now), [])
+        h.recordVisit(url: "https://café.example.com/menu", title: "Café Menü", at: now)
+        XCTAssertEqual(h.search("menü", limit: 5, now: now).count, 1, "non-ASCII text matches")
+    }
+
     func testRGBHex() {
         XCTAssertEqual(RGB(hex: "#1A2B3C")?.hex, "#1A2B3C")
         XCTAssertEqual(RGB(hex: "ff00aa")?.hex, "#FF00AA")

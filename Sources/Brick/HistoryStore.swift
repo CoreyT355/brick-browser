@@ -47,6 +47,9 @@ final class HistoryStore {
         index.search(query, limit: limit, now: Date())
     }
 
+    /// A copy of the index to search off the main thread (copy-on-write: nothing is copied unless history changes).
+    var snapshot: HistoryIndex { index }
+
     func clear() {
         index = HistoryIndex()
         saveWork?.cancel()

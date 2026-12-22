@@ -21,6 +21,13 @@ final class CommandBarController: NSObject, ObservableObject {
     @Published private(set) var suggestions: [String] = []
     /// Tabs used most recently, offered before anything is typed.
     @Published private(set) var recent: [BrowserStore.Match] = []
+    /// What the bar lists, worked out once per change (typing, suggestions or history arriving), not on every redraw
+    /// or key press: it searches the open tabs and up to 20,000 history entries.
+    @Published private(set) var rows: [Row] = []
+    /// Matches for the typed text. History is searched off the main thread, so typing never waits for it.
+    private var tabMatches: [BrowserStore.Match] = []
+    private var historyMatches: [HistoryEntry] = []
+    private var historyTask: Task<Void, Never>?
     private(set) var editingCurrentURL = false
     /// Set when the bar is picking the content of a new split pane for this row.
     private(set) var splitTarget: UUID?
@@ -63,7 +70,12 @@ final class CommandBarController: NSObject, ObservableObject {
         }
     }
 
-    var rows: [Row] {
+    private func refreshRows() {
+        rows = makeRows()
+        if !rows.indices.contains(highlighted) { highlighted = 0 }
+    }
+
+    private func makeRows() -> [Row] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return editingCurrentURL ? [] : recent.map(Row.tab) }
         var rows: [Row] = []
@@ -73,7 +85,7 @@ final class CommandBarController: NSObject, ObservableObject {
             rows.append(.open(q))
         }
         rows += suggestions.prefix(4).map(Row.search)
-        let tabs = store.search(q)
+        let tabs = tabMatches
         rows += tabs.map(Row.tab)
         if q.count >= 2, let provider = actionsProvider {
             // Prefix or word-start matches only: scattered letters ("yo" in "Copy URL") would crowd out sites.
@@ -84,7 +96,7 @@ final class CommandBarController: NSObject, ObservableObject {
         }
         var shown = Set(tabs.map(\.url))
         if let completion { shown.insert(completion.url) }
-        rows += HistoryStore.shared.search(q, limit: 12).filter { !shown.contains($0.url) }.prefix(6).map(Row.history)
+        rows += historyMatches.filter { !shown.contains($0.url) }.prefix(6).map(Row.history)
         var seen = Set<String>()
         return rows.filter { seen.insert($0.id).inserted }
     }
@@ -100,9 +112,16 @@ final class CommandBarController: NSObject, ObservableObject {
         completion = nil
         suggestions = []
         suggestionTask?.cancel()
+        historyTask?.cancel()
+        historyMatches = []
         recent = store.recentTabs(excluding: session.selectedItemID, limit: 6)
         highlighted = 0
         replacingAll = editingCurrentURL
+        // ⌘L opens on the current address: list what matches it, as if it had been typed.
+        let q = query.trimmingCharacters(in: .whitespaces)
+        tabMatches = store.search(q)
+        refreshRows()
+        requestHistory(for: q, typed: query, grew: false)
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -142,21 +161,53 @@ final class CommandBarController: NSObject, ObservableObject {
         query = text
         highlighted = 0
         let q = text.trimmingCharacters(in: .whitespaces)
-        if grew {
-            let urls = HistoryStore.shared.search(q, limit: 12).map(\.url) + store.search(q).map(\.url)
-            completion = InlineCompletion.complete(text, urls: urls)
-        } else {
-            completion = nil
-        }
-        if let completion, let editor = field?.currentEditor() {
-            let typedLength = (text as NSString).length
-            let fullLength = (completion.display as NSString).length
-            if fullLength > typedLength {
-                editor.string = completion.display
-                editor.selectedRange = NSRange(location: typedLength, length: fullLength - typedLength)
-            }
-        }
+        tabMatches = store.search(q)
+        // Until this text's history arrives, complete from the last results: they still hold every match for the
+        // longer text, and InlineCompletion only offers a URL the text fits.
+        completion = grew ? InlineCompletion.complete(text, urls: historyMatches.map(\.url) + tabMatches.map(\.url)) : nil
+        showCompletion(typed: text)
         requestSuggestions(for: q)
+        refreshRows()
+        requestHistory(for: q, typed: text, grew: grew)
+    }
+
+    /// Puts the completion in the field, selected after the typed text.
+    private func showCompletion(typed text: String) {
+        guard let completion, let editor = field?.currentEditor() else { return }
+        let typedLength = (text as NSString).length
+        let fullLength = (completion.display as NSString).length
+        if fullLength > typedLength {
+            editor.string = completion.display
+            editor.selectedRange = NSRange(location: typedLength, length: fullLength - typedLength)
+        }
+    }
+
+    /// Searches history on a background thread (a copy of the index), then updates the rows and the completion if
+    /// the text hasn't changed meanwhile.
+    private func requestHistory(for q: String, typed text: String, grew: Bool) {
+        historyTask?.cancel()
+        guard !q.isEmpty else { historyMatches = []; return }
+        let index = HistoryStore.shared.snapshot
+        historyTask = Task { @MainActor [weak self] in
+            let found = await Task.detached(priority: .userInitiated) { index.search(q, limit: 12, now: Date()) }.value
+            guard !Task.isCancelled, let self, self.query == text else { return }
+            self.historyMatches = found
+            if grew, let editor = self.field?.currentEditor() {
+                // Only while the field still shows what we left there: the typed text, with any completion selected.
+                let typedLength = (text as NSString).length
+                let range = editor.selectedRange
+                let untouched = range.location == typedLength && NSMaxRange(range) == (editor.string as NSString).length
+                if untouched {
+                    let better = InlineCompletion.complete(text, urls: found.map(\.url) + self.tabMatches.map(\.url))
+                    if better?.url != self.completion?.url || better?.display != self.completion?.display {
+                        self.completion = better
+                        if better == nil { editor.string = text; editor.selectedRange = NSRange(location: typedLength, length: 0) }
+                        else { self.showCompletion(typed: text) }
+                    }
+                }
+            }
+            self.refreshRows()
+        }
     }
 
     /// Tab (or → at the end) keeps the completion: it becomes typed text.
@@ -166,6 +217,7 @@ final class CommandBarController: NSObject, ObservableObject {
         editor.selectedRange = NSRange(location: (completion.display as NSString).length, length: 0)
         query = completion.display
         self.completion = nil
+        refreshRows()
         return true
     }
 
@@ -180,12 +232,14 @@ final class CommandBarController: NSObject, ObservableObject {
             let results = await SearchSuggestions.fetch(q, engine: engine)
             guard !Task.isCancelled, let self, self.query.trimmingCharacters(in: .whitespaces) == q else { return }
             self.suggestions = results
+            self.refreshRows()
         }
     }
 
     func hide() {
         splitTarget = nil
         suggestionTask?.cancel()
+        historyTask?.cancel()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
         guard let panel else { return }
